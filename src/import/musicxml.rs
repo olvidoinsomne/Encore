@@ -154,6 +154,7 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
     let mut ornament_sets = Vec::new();
     let mut tremolo_sets = Vec::new();
     let mut initial_meter = None;
+    let mut pickup = None::<u32>;
     let mut meter_changes = BTreeMap::<usize, (u8, u8)>::new();
     let mut initial_key = None;
     let mut key_changes = BTreeMap::<usize, i8>::new();
@@ -800,16 +801,16 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
                 .max()
                 .unwrap_or(cursor)
                 .max(cursor);
-            let pickup_shift = if measure_index == 0
+            // An implicit, incomplete first measure is a pickup; its music stays
+            // at the start of the shortened bar.
+            if measure_index == 0
                 && measure.attribute("implicit") == Some("yes")
                 && extent > 0
                 && extent < measure_ticks
             {
-                warnings.add("The pickup is right-aligned in a full first measure, preserving its timing into the next measure.");
-                measure_ticks - extent
-            } else {
-                0
-            };
+                pickup = Some(pickup.map_or(extent, |length| length.max(extent)));
+            }
+            let pickup_shift = 0;
             annotations.shift(measure_index, pickup_shift);
             expressions.shift(measure_index, pickup_shift);
             chords.shift(measure_index, pickup_shift);
@@ -999,6 +1000,7 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
         warnings.add("No explicit tempo was found; playback uses 120 quarter notes per minute. Set the tempo to match your intended performance.");
     }
     score.parts = parts;
+    score.notation.pickup = pickup;
     let count = score.measure_count();
     score.notation.meters = meter_changes
         .into_iter()

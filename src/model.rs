@@ -1049,13 +1049,36 @@ impl Score {
     pub fn beat_ticks_at(&self, measure: usize) -> u32 {
         PPQ * 4 / u32::from(self.meter_at(measure).1.max(1))
     }
-    /// The length of `measure`, in exact score ticks.
+    /// The length of `measure`, in exact score ticks. A pickup shortens the
+    /// first measure.
     pub fn measure_ticks_at(&self, measure: usize) -> u32 {
+        if measure == 0
+            && let Some(pickup) = self.notation.pickup
+        {
+            return pickup;
+        }
+        self.full_measure_ticks_at(measure)
+    }
+    /// The length `measure`'s meter gives a complete bar, ignoring any pickup.
+    pub fn full_measure_ticks_at(&self, measure: usize) -> u32 {
         let (numerator, denominator) = self.meter_at(measure);
         crate::meters::ticks(numerator, denominator)
     }
+    /// How much shorter a pickup is than a complete first bar.
+    fn pickup_deficit(&self) -> u64 {
+        self.notation.pickup.map_or(0, |pickup| {
+            u64::from(self.full_measure_ticks_at(0).saturating_sub(pickup))
+        })
+    }
     /// Where `measure` starts on the score timeline (repeats not unrolled).
     pub fn measure_start(&self, measure: usize) -> u64 {
+        if measure == 0 {
+            return 0;
+        }
+        self.metered_start(measure) - self.pickup_deficit()
+    }
+    /// Measure starts as if every bar, including the first, were complete.
+    fn metered_start(&self, measure: usize) -> u64 {
         let mut start = 0u64;
         let mut from = 0usize;
         let mut ticks = crate::meters::ticks(self.time_numerator, self.time_denominator);
@@ -1076,6 +1099,15 @@ impl Score {
     /// The measure containing score tick `tick`, and the offset within it.
     /// Positions past the end continue the last meter.
     pub fn locate(&self, tick: u64) -> (usize, u32) {
+        if let Some(pickup) = self.notation.pickup {
+            if tick < u64::from(pickup) {
+                return (0, tick as u32);
+            }
+            return self.metered_locate(tick + self.pickup_deficit());
+        }
+        self.metered_locate(tick)
+    }
+    fn metered_locate(&self, tick: u64) -> (usize, u32) {
         let mut start = 0u64;
         let mut from = 0usize;
         let mut ticks = crate::meters::ticks(self.time_numerator, self.time_denominator);

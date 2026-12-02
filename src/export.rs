@@ -339,7 +339,13 @@ pub fn musicxml(score: &Score) -> String {
         let layers = if layers.is_empty() { vec![0] } else { layers };
         for (mi, measure) in part.measures.iter().enumerate() {
             let measure_ticks = timing.length(mi);
-            let _ = writeln!(out, "    <measure number=\"{}\">", mi + 1);
+            if score.notation.pickup.is_some() {
+                // MusicXML numbers a pickup 0 and marks it implicit.
+                let implicit = if mi == 0 { " implicit=\"yes\"" } else { "" };
+                let _ = writeln!(out, "    <measure number=\"{mi}\"{implicit}>");
+            } else {
+                let _ = writeln!(out, "    <measure number=\"{}\">", mi + 1);
+            }
             if mi == 0 {
                 if let Some(staff) = &part.percussion {
                     let _ = writeln!(

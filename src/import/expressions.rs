@@ -435,7 +435,7 @@ mod tests {
         let imported = super::super::musescore::parse(&document).unwrap();
         assert_eq!(imported.score.notation.slurs.len(), 1);
         let slur = &imported.score.notation.slurs[0];
-        assert_eq!((slur.start.measure, slur.start.tick), (0, 1440));
+        assert_eq!((slur.start.measure, slur.start.tick), (0, 0));
         assert_eq!((slur.end.measure, slur.end.tick), (1, 0));
     }
 }

@@ -417,7 +417,8 @@ mod tests {
         let parsed =
             super::super::musescore::parse(&super::super::parse_xml(source).unwrap()).unwrap();
         assert_eq!(parsed.score.notation.ornaments.len(), 2);
-        assert_eq!(parsed.score.notation.ornaments[0].anchor.tick, 1440);
+        assert_eq!(parsed.score.notation.ornaments[0].anchor.tick, 0);
+        assert_eq!(parsed.score.notation.pickup, Some(480));
         assert_eq!(
             parsed.score.notation.ornaments[0].kind,
             OrnamentKind::Mordent

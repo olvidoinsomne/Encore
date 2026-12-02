@@ -95,6 +95,9 @@ pub struct Notation {
     pub clefs: Vec<crate::clefs::ClefChange>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub meters: Vec<crate::meters::MeterChange>,
+    /// Length of an incomplete first measure (anacrusis), in score ticks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pickup: Option<u32>,
 }
 
 impl Notation {
@@ -117,6 +120,7 @@ impl Notation {
             && self.keys.is_empty()
             && self.clefs.is_empty()
             && self.meters.is_empty()
+            && self.pickup.is_none()
     }
 }
 
@@ -178,6 +182,11 @@ pub fn validate(score: &Score) -> Result<(), String> {
     crate::keys::validate(score)?;
     crate::clefs::validate(score)?;
     crate::meters::validate(score)?;
+    if let Some(pickup) = score.notation.pickup
+        && (pickup == 0 || pickup >= score.full_measure_ticks_at(0))
+    {
+        return Err("A pickup must be shorter than a complete first measure.".into());
+    }
     crate::parts::validate_definitions(&score.notation.parts, score.parts.len())?;
     for part in &score.notation.parts {
         part.layout.validate_for_score(score.measure_count())?;

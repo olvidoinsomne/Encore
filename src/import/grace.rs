@@ -522,7 +522,7 @@ mod tests {
                 voice: 0,
                 part: 0,
                 measure: 0,
-                tick: 1440,
+                tick: 0,
                 layer: 0,
             },
             GracePlacement::Before,
@@ -539,7 +539,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![64, 65]
         );
-        assert_eq!(imported.score.parts[0].measures[0].notes[0].start, 1440);
+        assert_eq!(imported.score.parts[0].measures[0].notes[0].start, 0);
     }
     #[test]
     fn make_time_is_explicitly_rejected_instead_of_shifting_written_events() {

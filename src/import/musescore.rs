@@ -401,16 +401,19 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
                     "{context}: irregular measures longer than the time signature are not supported."
                 ));
             }
-            let pickup_shift = if measure_index == 0 && actual_ticks < i64::from(measure_ticks) {
-                warnings.add("The pickup is right-aligned in a full first measure, preserving timing into the next measure.");
-                measure_ticks - actual_ticks as u32
+            let pickup_shift = 0;
+            if measure_index == 0 && actual_ticks < i64::from(measure_ticks) {
+                // A shortened first measure is a pickup.
+                let length = actual_ticks as u32;
+                if score.notation.pickup.is_some_and(|other| other != length) {
+                    return Err("MuseScore staves disagree on the pickup length.".into());
+                }
+                score.notation.pickup = Some(length);
             } else if actual_ticks < i64::from(measure_ticks) {
                 return Err(format!(
                     "{context}: irregular measure lengths after the pickup are not supported yet."
                 ));
-            } else {
-                0
-            };
+            }
             for (voice_index, voice) in voices.iter().enumerate() {
                 let mut cursor = 0_i64;
                 let mut velocity = *velocities.get(&voice_index).unwrap_or(&80);

@@ -383,11 +383,12 @@ mod tests {
                 "<measure number='0' implicit='yes'>",
             );
         let s = parse(&source).unwrap().score;
-        assert_eq!(s.notation.tremolos[0].anchor.tick, 960);
-        assert_eq!(s.notation.tremolos[0].end.unwrap().tick, 1440);
+        assert_eq!(s.notation.pickup, Some(960));
+        assert_eq!(s.notation.tremolos[0].anchor.tick, 0);
+        assert_eq!(s.notation.tremolos[0].end.unwrap().tick, 480);
         let t = crate::performance::Timeline::new(&s).unwrap();
-        assert_eq!(t.notes.first().unwrap().start, 960.);
-        assert_eq!(t.notes.last().unwrap().end, 1920.);
+        assert_eq!(t.notes.first().unwrap().start, 0.);
+        assert_eq!(t.notes.last().unwrap().end, 960.);
     }
     #[test]
     fn percussion_pair_xml_preserves_sound_ids_before_midi_mapping() {
@@ -445,7 +446,7 @@ mod tests {
             super::super::musescore::parse(&super::super::parse_xml(source).unwrap()).unwrap();
         assert_eq!(parsed.score.notation.tremolos.len(), 1);
         let mark = &parsed.score.notation.tremolos[0];
-        assert_eq!(mark.anchor.tick, 1440);
+        assert_eq!(mark.anchor.tick, 0);
         assert_eq!(mark.strokes, 2);
         assert!(!mark.playback);
         assert!(

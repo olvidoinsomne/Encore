@@ -380,8 +380,10 @@ fn pickup_preserves_spacing_into_the_next_measure() {
         "<measure number='1' implicit='yes'>",
     );
     let imported = musicxml(&xml).unwrap();
-    assert_eq!(imported.score.parts[0].measures[0].notes[0].start, 1440);
-    assert!(imported.warnings.iter().any(|w| w.contains("pickup")));
+    // A pickup is a shortened first bar with its music from the start.
+    assert_eq!(imported.score.notation.pickup, Some(480));
+    assert_eq!(imported.score.parts[0].measures[0].notes[0].start, 0);
+    assert_eq!(imported.score.measure_start(1), 480);
     let muse = MUSESCORE.replace(
         "<Measure>\n        <voice>",
         "<Measure len='1/4'>\n        <voice>",
@@ -405,7 +407,8 @@ fn musescore_explicit_ticks_follow_a_pickup_without_double_shifting() {
             .any(|w| w.contains("No explicit tempo") && w.contains("120"))
     );
     let part = &imported.score.parts[0];
-    assert_eq!(part.measures[0].notes[0].start, 1440);
+    assert_eq!(imported.score.notation.pickup, Some(480));
+    assert_eq!(part.measures[0].notes[0].start, 0);
     assert_eq!(part.measures[1].notes[0].start, 0);
     assert_eq!(part.measures[1].notes[0].pitches[0].midi(), 62);
 }
@@ -927,4 +930,31 @@ fn meter_changes_round_trip_through_musicxml_and_midi_and_set_playback_length() 
     let seconds = crate::synth::duration_seconds(&score);
     let expected = (6.0 * 4.0 + 2.0 * 6.0) * 60.0 / f32::from(score.tempo);
     assert!((seconds - expected).abs() < 0.01, "{seconds} vs {expected}");
+}
+
+#[test]
+fn a_pickup_round_trips_through_musicxml() {
+    let mut score = Score::blank();
+    score.parts[0].measures[0].notes.push(Note {
+        layer: 0,
+        voice: 0,
+        voice_launch: None,
+        start: 0,
+        duration: crate::model::Duration::Quarter,
+        dotted: false,
+        tuplet: None,
+        pitches: vec![crate::model::Pitch::from_midi(60)],
+        velocity: 80,
+        staccato: false,
+        articulations: Vec::new(),
+        tied: false,
+    });
+    crate::editing::set_pickup(&mut score, Some(480)).unwrap();
+    let xml = crate::export::musicxml(&score);
+    assert!(xml.contains("<measure number=\"0\" implicit=\"yes\">"));
+    assert!(xml.contains("<measure number=\"1\">"));
+    let imported = musicxml(&xml).unwrap();
+    assert_eq!(imported.score.notation.pickup, Some(480));
+    assert_eq!(imported.score.parts[0].measures[0].notes[0].start, 0);
+    assert!(!imported.warnings.iter().any(|w| w.contains("pickup")));
 }

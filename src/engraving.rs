@@ -720,6 +720,7 @@ pub fn engrave(score: &Score, options: &EngravingOptions) -> Vec<Page> {
         // keeps its measure membership even when the user chooses dense music.
         while bars > 1 && locked.is_none() {
             let widths = system_measure_widths(
+                score,
                 &layout,
                 measure,
                 bars,
@@ -771,6 +772,7 @@ pub fn engrave(score: &Score, options: &EngravingOptions) -> Vec<Page> {
             bars -= 1;
         }
         let widths = system_measure_widths(
+            score,
             &layout,
             measure,
             bars,
@@ -1003,11 +1005,18 @@ pub fn engrave(score: &Score, options: &EngravingOptions) -> Vec<Page> {
                             .cloned()
                             .unwrap_or_default(),
                     };
-                    if staff == 0 {
+                    // After a pickup, the first complete bar is bar 1 and the
+                    // pickup itself carries no number.
+                    let number = if score.notation.pickup.is_some() {
+                        m
+                    } else {
+                        m + 1
+                    };
+                    if staff == 0 && number > 0 {
                         page.text(
                             x + if offset == 0 { 3.0 } else { 5.0 },
                             y - 12.0,
-                            (m + 1).to_string(),
+                            number.to_string(),
                             10.0,
                             [106, 115, 128],
                             false,
@@ -1125,6 +1134,7 @@ fn percussion_prefix(score: &Score, parts: &[usize], measure: usize) -> f32 {
 }
 
 fn system_measure_widths(
+    score: &Score,
     layout: &crate::layout::DocumentLayout,
     measure: usize,
     bars: usize,
@@ -1134,13 +1144,20 @@ fn system_measure_widths(
     let budget = (available - header).max(20.0 * bars as f32);
     let minimum = (budget / bars as f32).min(42.0);
     let flexible = (budget - minimum * bars as f32).max(0.0);
-    let total = (measure..measure + bars)
-        .map(|m| layout.weight(m))
-        .sum::<f32>();
+    // A pickup is drawn narrower, in proportion to its length.
+    let weight = |m: usize| {
+        layout.weight(m)
+            * if m == 0 && score.notation.pickup.is_some() {
+                (score.measure_ticks_at(0) as f32 / score.full_measure_ticks_at(0) as f32).max(0.4)
+            } else {
+                1.0
+            }
+    };
+    let total = (measure..measure + bars).map(weight).sum::<f32>();
     (0..bars)
         .map(|offset| {
             minimum
-                + flexible * layout.weight(measure + offset) / total
+                + flexible * weight(measure + offset) / total
                 + if offset == 0 { header } else { 0.0 }
         })
         .collect()
@@ -1610,6 +1627,11 @@ fn draw_measure(
         return;
     };
     if measure.notes.is_empty() {
+        if region.measure == 0 && score.notation.pickup.is_some() {
+            // An empty pickup shows rests for its own length, not a bar rest.
+            gap_rests(page, region, 0, score.measure_ticks_at(0));
+            return;
+        }
         whole_rest(
             page,
             region.content_x + region.content_width * 0.5,
@@ -2026,6 +2048,12 @@ fn draw_measure_layer(
     } else {
         PPQ
     };
+    // Pickup beats are counted back from the following barline.
+    let beat_origin = if region.measure == 0 {
+        score.full_measure_ticks_at(0) - score.measure_ticks_at(0)
+    } else {
+        0
+    };
     let mut i = 0;
     while i < layouts.len() {
         if !layouts[i].stem {
@@ -2041,7 +2069,8 @@ fn draw_measure_layer(
                 && layouts[end - 1].end == layouts[end].start
                 && (voice == 0 || layouts[end - 1].voice_launch == layouts[end].voice_launch)
                 && (layouts[end].beam == crate::entry_style::BeamStyle::Join
-                    || layouts[end].start / beat == layouts[i].start / beat)
+                    || (layouts[end].start + beat_origin) / beat
+                        == (layouts[i].start + beat_origin) / beat)
                 && !matches!((layouts[i].forced_up,layouts[end].forced_up),(Some(a),Some(b))if a!=b)
             {
                 end += 1;

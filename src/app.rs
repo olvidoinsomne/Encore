@@ -3472,6 +3472,26 @@ impl EncoreApp {
                         encore::meters::normalize(&mut self.score);
                         if self.score.validate().is_err() { self.score.time_numerator=previous.0; self.score.time_denominator=previous.1; self.score.notation.meters=previous_meters; self.status="Existing notes extend past this time signature. Shorten those measures first.".into(); }
                     }); ui.end_row();
+                    ui.label("Pickup"); ui.horizontal(|ui| {
+                        // Pickup length in beats of the opening meter, on a grid of a
+                        // quarter beat.
+                        let full = self.score.full_measure_ticks_at(0);
+                        let beat = self.score.beat_ticks_at(0).max(1);
+                        let grid = (beat / 4).max(1);
+                        let mut enabled = self.score.notation.pickup.is_some();
+                        let mut beats = self.score.notation.pickup.map_or(1.0, |ticks| ticks as f32 / beat as f32);
+                        let toggled = ui.checkbox(&mut enabled, "Incomplete first measure").changed();
+                        let resized = enabled
+                            && ui.add(egui::DragValue::new(&mut beats).range(0.25..=(full as f32 / beat as f32 - 0.25).max(0.25)).speed(0.25).suffix(" beats")).changed();
+                        if toggled || resized {
+                            let ticks = (((beats * beat as f32) / grid as f32).round() as u32 * grid).clamp(grid, full.saturating_sub(grid).max(grid));
+                            self.status = match encore::editing::set_pickup(&mut self.score, enabled.then_some(ticks)) {
+                                Ok(()) if enabled => format!("Pickup of {:.2} beats; the next measure is bar 1.", ticks as f32 / beat as f32),
+                                Ok(()) => "The first measure is complete again.".into(),
+                                Err(error) => error,
+                            };
+                        }
+                    }); ui.end_row();
                 });
                 self.clamp_cursor();
                 ui.add_space(12.0); ui.label(RichText::new("The full score uses concert pitch. Linked parts use their written transposition. Key changes update the signature; existing pitches retain their spelling.").size(12.0).color(colors.muted));

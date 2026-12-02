@@ -393,4 +393,119 @@ mod tests {
         let r = region(2);
         assert!(r.x_at_tick(1439.0) <= r.content_x + r.content_width + 0.5);
     }
+
+    #[test]
+    fn a_pickup_shortens_only_the_first_bar_of_the_timeline() {
+        let mut score = score();
+        crate::editing::set_pickup(&mut score, Some(480)).unwrap();
+        assert_eq!(score.measure_ticks_at(0), 480);
+        assert_eq!(score.full_measure_ticks_at(0), 1920);
+        assert_eq!(score.measure_ticks_at(1), 1920);
+        assert_eq!(score.measure_start(1), 480);
+        assert_eq!(score.measure_start(2), 2400);
+        assert_eq!(score.locate(479), (0, 479));
+        assert_eq!(score.locate(480), (1, 0));
+        assert_eq!(score.locate(2500), (2, 100));
+        assert_eq!(score.total_ticks(), 480 + 1920 * 7);
+        let timing = Timing::new(&score);
+        assert_eq!(timing.start(2), 2400);
+        assert_eq!(timing.locate(2500), (2, 100));
+        // Playback is one beat plus seven bars.
+        let seconds = crate::synth::duration_seconds(&score);
+        assert!((seconds - (1.0 + 28.0) * 60.0 / f32::from(score.tempo)).abs() < 0.01);
+    }
+
+    #[test]
+    fn setting_a_pickup_moves_right_aligned_music_with_the_barline() {
+        let mut score = score();
+        // Music written as a pickup inside a full bar: one beat before bar 2.
+        score.parts[0].measures[0]
+            .notes
+            .push(note(1440, Duration::Quarter));
+        score
+            .notation
+            .expressions
+            .push(crate::expressions::Expression::dynamic(
+                crate::document::Anchor {
+                    part: 0,
+                    measure: 0,
+                    tick: 1440,
+                    layer: 0,
+                    voice: 0,
+                },
+                "p",
+                48,
+            ));
+        crate::editing::set_pickup(&mut score, Some(480)).unwrap();
+        assert_eq!(score.parts[0].measures[0].notes[0].start, 0);
+        assert_eq!(score.notation.expressions[0].anchor.tick, 0);
+        // Its sounding position relative to bar 2 is unchanged.
+        assert_eq!(score.measure_start(1), 480);
+        // Removing the pickup restores the right-aligned full bar.
+        crate::editing::set_pickup(&mut score, None).unwrap();
+        assert_eq!(score.parts[0].measures[0].notes[0].start, 1440);
+        assert_eq!(score.notation.expressions[0].anchor.tick, 1440);
+    }
+
+    #[test]
+    fn pickups_that_cut_off_music_or_fill_the_bar_are_refused() {
+        let mut score = score();
+        score.parts[0].measures[0]
+            .notes
+            .push(note(0, Duration::Half));
+        let before = score.clone();
+        assert!(crate::editing::set_pickup(&mut score, Some(480)).is_err());
+        assert_eq!(score, before);
+        assert!(crate::editing::set_pickup(&mut score, Some(1920)).is_err());
+        assert!(crate::editing::set_pickup(&mut score, Some(0)).is_err());
+        crate::editing::set_pickup(&mut score, Some(960)).unwrap();
+        assert_eq!(score.parts[0].measures[0].notes[0].start, 0);
+        // A meter change that would make the pickup a complete bar is refused.
+        assert!(set(&mut score, 0, 2, 4).is_err());
+    }
+
+    #[test]
+    fn the_pickup_ends_when_its_bar_moves_or_is_deleted() {
+        let mut score = score();
+        crate::editing::set_pickup(&mut score, Some(480)).unwrap();
+        crate::editing::insert_measures(&mut score, 2, 1).unwrap();
+        assert_eq!(score.notation.pickup, Some(480), "later inserts keep it");
+        crate::editing::insert_measures(&mut score, 0, 1).unwrap();
+        assert_eq!(score.notation.pickup, None);
+        crate::editing::set_pickup(&mut score, Some(480)).unwrap();
+        crate::editing::delete_measures(&mut score, 0, 0).unwrap();
+        assert_eq!(score.notation.pickup, None);
+        score.validate().unwrap();
+    }
+
+    #[test]
+    fn engraving_numbers_bars_after_the_pickup_and_draws_it_narrower() {
+        use crate::engraving::{EngravingOptions, Primitive, engrave};
+        let mut score = score();
+        let full = engrave(&score, &EngravingOptions::default());
+        crate::editing::set_pickup(&mut score, Some(480)).unwrap();
+        let pages = engrave(&score, &EngravingOptions::default());
+        let width = |pages: &[crate::engraving::Page], m: usize| {
+            pages[0]
+                .staves
+                .iter()
+                .find(|r| r.part == 0 && r.measure == m)
+                .unwrap()
+                .width
+        };
+        assert!(width(&pages, 0) < width(&full, 0) * 0.8);
+        let numbers = pages[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Primitive::Text { text, size, .. } if *size == 10.0 => text.parse::<usize>().ok(),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(numbers.contains(&1) && !numbers.contains(&0), "{numbers:?}");
+        assert!(
+            !numbers.contains(&8),
+            "eight bars become a pickup and bars 1-7"
+        );
+    }
 }

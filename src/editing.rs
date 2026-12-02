@@ -234,6 +234,7 @@ fn ensure_known_fields(object: &Map<String, Value>) -> Result<(), String> {
             "keys",
             "clefs",
             "meters",
+            "pickup",
         ]
         .contains(&key.as_str())
         {
@@ -1072,6 +1073,105 @@ pub fn delete_measures(score: &mut Score, start: usize, end: usize) -> Result<()
     Ok(())
 }
 
+/// Make the first measure a pickup of `pickup` ticks, or a complete bar with
+/// `None`. Pickup music sits against the following barline, so music in the
+/// first bar moves with that barline: shortening the bar moves it earlier and
+/// lengthening it moves it later, together with its notation. Fails, leaving
+/// the score unchanged, when the music does not fit.
+pub fn set_pickup(score: &mut Score, pickup: Option<u32>) -> Result<(), String> {
+    score.validate()?;
+    let full = score.full_measure_ticks_at(0);
+    if pickup.is_some_and(|pickup| pickup == 0 || pickup >= full) {
+        return Err("A pickup must be shorter than a complete first measure.".into());
+    }
+    let old_length = i64::from(score.measure_ticks_at(0));
+    let new_length = i64::from(pickup.unwrap_or(full));
+    // Music placed against the following barline moves with it. Music already
+    // at the start of a shortened bar stays where it is.
+    let opening = score
+        .parts
+        .iter()
+        .flat_map(|part| &part.measures[0].notes)
+        .collect::<Vec<_>>();
+    let earliest = opening.iter().map(|note| i64::from(note.start)).min();
+    let shift = match earliest {
+        Some(earliest) if new_length < old_length && earliest >= old_length - new_length => {
+            new_length - old_length
+        }
+        Some(_) if new_length < old_length => 0,
+        None => 0,
+        _ => new_length - old_length,
+    };
+    let mut candidate = score.clone();
+    candidate.notation.pickup = pickup;
+    if shift != 0 {
+        let moved = |tick: u32| -> Result<u32, String> {
+            u32::try_from(i64::from(tick) + shift).map_err(|_| {
+                "Music in the first measure starts before the pickup; shorten or delete it first."
+                    .to_owned()
+            })
+        };
+        for part in &mut candidate.parts {
+            for note in &mut part.measures[0].notes {
+                note.start = moved(note.start)?;
+                if let Some(launch) = &mut note.voice_launch {
+                    *launch = moved(*launch)?;
+                }
+            }
+        }
+        let mut notation = serde_json::to_value(&candidate.notation).map_err(|e| e.to_string())?;
+        let error = std::cell::RefCell::new(None);
+        map_anchors(&mut notation, &|anchor| {
+            if anchor.measure != 0 {
+                return Some(anchor);
+            }
+            match moved(anchor.tick) {
+                Ok(tick) => Some(Anchor { tick, ..anchor }),
+                Err(message) => {
+                    error.borrow_mut().get_or_insert(message);
+                    Some(anchor)
+                }
+            }
+        })?;
+        if let Some(message) = error.into_inner() {
+            return Err(message);
+        }
+        // Score-wide time points (tempo marks) in the first bar move too, but
+        // the opening downbeat stays the start of the piece.
+        if let Some(tempo) = notation.get_mut("tempo").and_then(Value::as_array_mut) {
+            for change in tempo {
+                shift_opening_timepoints(change, shift);
+            }
+        }
+        candidate.notation = serde_json::from_value(notation)
+            .map_err(|error| format!("Invalid edited notation: {error}"))?;
+    }
+    candidate.validate().map_err(|error| {
+        format!("The first measure's music does not fit that pickup. ({error})")
+    })?;
+    *score = candidate;
+    Ok(())
+}
+fn shift_opening_timepoints(value: &mut Value, shift: i64) {
+    if value.get("measure").and_then(Value::as_u64) == Some(0)
+        && value.get("part").is_none()
+        && let Some(tick) = value.get("tick").and_then(Value::as_i64)
+        && tick > 0
+    {
+        value["tick"] = Value::from((tick + shift).max(0));
+        return;
+    }
+    match value {
+        Value::Object(object) => object
+            .values_mut()
+            .for_each(|child| shift_opening_timepoints(child, shift)),
+        Value::Array(array) => array
+            .iter_mut()
+            .for_each(|child| shift_opening_timepoints(child, shift)),
+        _ => (),
+    }
+}
+
 fn remap_measures(score: &mut Score, mapping: &[Option<usize>]) -> Result<(), String> {
     let old_keys = (0..mapping.len())
         .map(|measure| crate::keys::key_at(score, measure))
@@ -1164,6 +1264,10 @@ fn remap_measures(score: &mut Score, mapping: &[Option<usize>]) -> Result<(), St
     crate::keys::remap(score, &old_keys, mapping);
     crate::clefs::remap(score, &old_clefs, mapping);
     crate::meters::remap(score, &old_meters, mapping);
+    // A pickup belongs to the opening bar; it ends when that bar moves or goes.
+    if mapping.first().copied().flatten() != Some(0) {
+        score.notation.pickup = None;
+    }
     crate::layout::remap_measures(&mut score.notation.layout, mapping);
     for part in &mut score.notation.parts {
         crate::layout::remap_measures(&mut part.layout, mapping);

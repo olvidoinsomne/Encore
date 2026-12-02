@@ -714,3 +714,32 @@ system reserves space after its final barline and draws the courtesy key
 announced before the turn. Clef changes were already drawn before the
 barline, which doubles as their courtesy. An engraving test confirms the
 final barline moves left only when the following system changes.
+
+### Pickup measures
+
+A pickup is stored as `notation.pickup`, the first measure's length in ticks;
+files without one are unchanged. `Score::measure_ticks_at(0)` returns it, and
+`measure_start`/`locate` shift every later bar, so playback, MIDI, MusicXML,
+repeats, tempo and every per-bar consumer follow without special cases. Score
+properties → Pickup sets it in beats of the opening meter. Turning a pickup on
+moves music written against the next barline (how earlier imports stored
+pickups) to the start of the short bar together with its notation; music that
+already starts the bar stays, and turning the pickup off right-aligns it
+again. Changes that would cut off music, a pickup as long as a full bar, and
+an opening meter change that would make the pickup complete are refused.
+Inserting or deleting measures at the start ends the pickup.
+
+Engraving numbers the bar after the pickup as 1 and leaves the pickup
+unnumbered, draws the pickup narrower in proportion to its length, fills an
+empty pickup with rests of its length rather than a bar rest, and groups its
+beams from the following barline. MusicXML export writes the pickup as
+`<measure number="0" implicit="yes">`; MusicXML (implicit first measures) and
+MuseScore (shortened first measures) imports now produce a real pickup instead
+of right-aligning it inside a full bar.
+
+Local qualification on macOS: formatting, all-target Clippy and **458 library
+and 160 editor/CLI tests** pass; both demos' 36 exported files remain
+byte-identical. First Light rewritten with a one-beat pickup plays 16.1 s (one
+beat plus seven bars at 108 BPM) and its pages were inspected. MIDI import
+cannot detect pickups, and existing Encore files with right-aligned pickups
+are converted only when the user turns the pickup on.
