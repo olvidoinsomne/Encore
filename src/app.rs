@@ -20,6 +20,7 @@ mod groups;
 mod keys;
 mod layout;
 mod lines;
+mod meters;
 mod navigation;
 mod notation;
 mod ornaments;
@@ -176,6 +177,7 @@ pub struct EncoreApp {
     tremolos_editor: tremolos::Editor,
     keys_editor: keys::Editor,
     clefs_editor: clefs::Editor,
+    meters_editor: meters::Editor,
     master: f32,
     theme: Theme,
     needs_native_save: bool,
@@ -294,6 +296,7 @@ impl EncoreApp {
             tremolos_editor: Default::default(),
             keys_editor: Default::default(),
             clefs_editor: Default::default(),
+            meters_editor: Default::default(),
             master: 0.8,
             theme: Theme::Dark,
             needs_native_save: false,
@@ -442,6 +445,7 @@ impl EncoreApp {
         self.tremolos_editor = Default::default();
         self.keys_editor = Default::default();
         self.clefs_editor = Default::default();
+        self.meters_editor = Default::default();
         self.preview_percussion = None;
         self.cursor_measure = 0;
         self.cursor_tick = 0;
@@ -461,6 +465,7 @@ impl EncoreApp {
             self.tremolos_editor.open = false;
             self.keys_editor.open = false;
             self.clefs_editor.open = false;
+            self.meters_editor.open = false;
             self.properties = false;
             self.help = false;
             self.show_history = false;
@@ -805,7 +810,7 @@ impl EncoreApp {
         self.cursor_measure = self
             .cursor_measure
             .min(self.score.measure_count().saturating_sub(1));
-        if self.cursor_tick >= self.score.measure_ticks() {
+        if self.cursor_tick >= self.score.measure_ticks_at(self.cursor_measure) {
             self.cursor_tick = 0;
         }
     }
@@ -992,7 +997,7 @@ impl EncoreApp {
                 return;
             }
         };
-        let measure_ticks = self.score.measure_ticks();
+        let measure_ticks = self.score.measure_ticks_at(measure);
         let m = &mut self.score.parts[part].measures[measure];
         if chord
             && !self.rest
@@ -1069,7 +1074,7 @@ impl EncoreApp {
         self.active_part = part;
         self.cursor_tick = start + ticks;
         self.cursor_measure = measure;
-        if self.cursor_tick >= self.score.measure_ticks() {
+        if self.cursor_tick >= self.score.measure_ticks_at(measure) {
             self.cursor_tick = 0;
             self.cursor_measure += 1;
         }
@@ -1077,7 +1082,7 @@ impl EncoreApp {
             self.score.add_measures(1);
             if self.cursor_measure >= self.score.measure_count() {
                 self.cursor_measure = self.score.measure_count() - 1;
-                self.cursor_tick = self.score.measure_ticks();
+                self.cursor_tick = self.score.measure_ticks_at(self.cursor_measure);
             }
         }
         self.entry_pitch = pitch;
@@ -1195,6 +1200,7 @@ impl EncoreApp {
             || self.tremolos_editor.open
             || self.keys_editor.open
             || self.clefs_editor.open
+            || self.meters_editor.open
         {
             return;
         }
@@ -1256,6 +1262,7 @@ impl EncoreApp {
                 || self.tremolos_editor.open
                 || self.keys_editor.open
                 || self.clefs_editor.open
+                || self.meters_editor.open
             {
                 break;
             }
@@ -1715,6 +1722,10 @@ impl EncoreApp {
                             }
                             if ui.button("Clef change…").clicked() {
                                 self.open_clefs();
+                                ui.close();
+                            }
+                            if ui.button("Time signature change…").clicked() {
+                                self.open_meters();
                                 ui.close();
                             }
                             if ui.button("Measured tremolos…").clicked() {
@@ -2250,7 +2261,7 @@ impl EncoreApp {
                     ui.add_enabled(!n.pitches.is_empty(), egui::Checkbox::new(&mut n.tied, "Tie to next note"));
                     ui.add_space(10.0); ui.label("Dynamics"); ui.add(egui::Slider::new(&mut n.velocity, 1..=127).text("velocity"));
                     ui.horizontal_wrapped(|ui| { for (name,v) in [("pp",32),("p",48),("mp",64),("mf",80),("f",100),("ff",116)] { if ui.small_button(name).clicked() { n.velocity=v; } } });
-                    if n.ticks() + n.start > self.score.measure_ticks() { self.score.parts[s.part].measures[s.measure].notes[s.note] = original.clone(); self.status = "That duration extends past the barline.".into(); }
+                    if n.ticks() + n.start > self.score.measure_ticks_at(s.measure) { self.score.parts[s.part].measures[s.measure].notes[s.note] = original.clone(); self.status = "That duration extends past the barline.".into(); }
                     let m = &self.score.parts[s.part].measures[s.measure];
                     let n = &m.notes[s.note];
                     if m.notes.iter().enumerate().any(|(i,x)| i!=s.note && n.lane()==x.lane() && n.start < x.start+x.ticks() && n.start+n.ticks()>x.start) { self.score.parts[s.part].measures[s.measure].notes[s.note] = original; self.status = "That duration overlaps the next event.".into(); }
@@ -2366,10 +2377,8 @@ impl EncoreApp {
                     );
                     ui.separator();
                     ui.label(format!("♩ = {}", self.score.tempo));
-                    ui.label(format!(
-                        "{}/{}",
-                        self.score.time_numerator, self.score.time_denominator
-                    ));
+                    let (numerator, denominator) = self.score.meter_at(self.cursor_measure);
+                    ui.label(format!("{numerator}/{denominator}"));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add(egui::Slider::new(&mut self.master, 0.0..=1.0).show_value(false));
                         ui.label("Master");
@@ -2748,16 +2757,22 @@ impl EncoreApp {
                                         map.tick_at_seconds(f64::from(p.position_seconds())) as f32
                                     },
                                 );
-                                let performed_measure =
-                                    (tick / self.score.measure_ticks() as f32) as usize;
+                                let performed_starts =
+                                    encore::meters::performed_starts(&self.score, &playback_order);
+                                let performed_measure = performed_starts
+                                    .partition_point(|start| *start as f32 <= tick)
+                                    .saturating_sub(1);
+                                let within = tick
+                                    - performed_starts
+                                        .get(performed_measure)
+                                        .copied()
+                                        .unwrap_or(0) as f32;
                                 let measure = playback_order
                                     .get(performed_measure)
                                     .copied()
                                     .unwrap_or(usize::MAX);
                                 for staff in page.staves.iter().filter(|s| s.measure == measure) {
-                                    let x = rect.left()
-                                        + staff.x_at_tick(tick % self.score.measure_ticks() as f32)
-                                            * self.zoom;
+                                    let x = rect.left() + staff.x_at_tick(within) * self.zoom;
                                     ui.painter().line_segment(
                                         [
                                             Pos2::new(x, rect.top() + (staff.y - 14.0) * self.zoom),
@@ -2913,7 +2928,7 @@ impl EncoreApp {
                 {
                     let part = staff.part;
                     let bar = staff.measure;
-                    let beat = self.score.beat_ticks();
+                    let beat = self.score.beat_ticks_at(bar);
                     let tick = (staff.tick_at_x(pos.x) / beat as f32).round() as u32 * beat;
                     self.chord_click(part, bar, tick);
                 }
@@ -3005,7 +3020,7 @@ impl EncoreApp {
                             * self.entry_ticks())
                         .min(
                             self.score
-                                .measure_ticks()
+                                .measure_ticks_at(staff.measure)
                                 .saturating_sub(self.entry_ticks()),
                         );
                     self.selected = None;
@@ -3078,7 +3093,7 @@ impl EncoreApp {
                                 * self.entry_ticks())
                             .min(
                                 self.score
-                                    .measure_ticks()
+                                    .measure_ticks_at(measure)
                                     .saturating_sub(self.entry_ticks()),
                             )
                         };
@@ -3451,11 +3466,11 @@ impl EncoreApp {
                     ui.label("Tempo"); ui.add(egui::DragValue::new(&mut self.score.tempo).range(20..=400)); ui.end_row();
                     ui.label("Key signature"); egui::ComboBox::from_id_salt("key-signature").selected_text(key_name(self.score.key_fifths)).show_ui(ui,|ui|{for f in -7..=7{if ui.selectable_value(&mut self.score.key_fifths,f,key_name(f)).changed(){encore::keys::normalize(&mut self.score);}}}); ui.end_row();
                     ui.label("Time signature"); ui.horizontal(|ui| {
-                        let previous=(self.score.time_numerator,self.score.time_denominator);
+                        let previous=(self.score.time_numerator,self.score.time_denominator); let previous_meters=self.score.notation.meters.clone();
                         ui.add(egui::DragValue::new(&mut self.score.time_numerator).range(1..=32)); ui.label("/");
                         egui::ComboBox::from_id_salt("denominator").selected_text(self.score.time_denominator.to_string()).show_ui(ui,|ui|{for d in [1,2,4,8,16,32,64,128]{ui.selectable_value(&mut self.score.time_denominator,d,d.to_string());}});
-                        let limit=self.score.measure_ticks();
-                        if self.score.parts.iter().any(|p|p.measures.iter().any(|m|m.notes.iter().any(|n|n.start+n.ticks()>limit))) { self.score.time_numerator=previous.0; self.score.time_denominator=previous.1; self.status="Existing notes extend past this time signature. Shorten those measures first.".into(); }
+                        encore::meters::normalize(&mut self.score);
+                        if self.score.validate().is_err() { self.score.time_numerator=previous.0; self.score.time_denominator=previous.1; self.score.notation.meters=previous_meters; self.status="Existing notes extend past this time signature. Shorten those measures first.".into(); }
                     }); ui.end_row();
                 });
                 self.clamp_cursor();
@@ -3550,6 +3565,7 @@ impl EncoreApp {
         self.tremolos_window(ctx);
         self.keys_window(ctx);
         self.clefs_window(ctx);
+        self.meters_window(ctx);
         self.chord_dialog(ctx);
         self.instrument_lab(ctx);
         self.protect_voiced_music(&before);

@@ -799,8 +799,8 @@ fn project_notation(
             true
         }
     });
-    let measure_ticks = score.measure_ticks();
-    let absolute = |at: Anchor| at.measure as u64 * u64::from(measure_ticks) + u64::from(at.tick);
+    let timing = crate::meters::Timing::new(score);
+    let absolute = |at: Anchor| timing.start(at.measure) + u64::from(at.tick);
     let mut lane_onsets = BTreeMap::<(usize, u8), Vec<(u64, bool)>>::new();
     for (at, pitches) in &onsets {
         lane_onsets
@@ -853,7 +853,7 @@ fn filter_ties(score: &mut Score, definition: &LinkedPart) -> usize {
     if !definition.is_voiced() {
         return 0;
     }
-    let bar_ticks = u64::from(score.measure_ticks());
+    let timing = crate::meters::Timing::new(score);
     let mut onsets = BTreeMap::new();
     for (part, staff) in score.parts.iter().enumerate() {
         for (measure, bar) in staff.measures.iter().enumerate() {
@@ -862,7 +862,7 @@ fn filter_ties(score: &mut Score, definition: &LinkedPart) -> usize {
                     (
                         part,
                         note.lane(),
-                        measure as u64 * bar_ticks + u64::from(note.start),
+                        timing.start(measure) + u64::from(note.start),
                     ),
                     note.pitches
                         .iter()
@@ -897,8 +897,7 @@ fn filter_ties(score: &mut Score, definition: &LinkedPart) -> usize {
                 if tied.is_empty() {
                     continue;
                 }
-                let end =
-                    measure as u64 * bar_ticks + u64::from(note.start) + u64::from(note.ticks());
+                let end = timing.start(measure) + u64::from(note.start) + u64::from(note.ticks());
                 let next = onsets.get(&(part, note.lane(), end));
                 let retained: Vec<_> = tied
                     .iter()

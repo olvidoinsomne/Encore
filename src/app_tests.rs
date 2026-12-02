@@ -1074,7 +1074,7 @@ fn undo_removed_active_staff_clamps_cursor_before_the_next_panel() {
     assert_eq!(app.score, original);
     assert!(app.active_part < app.score.parts.len());
     assert!(app.cursor_measure < app.score.measure_count());
-    assert!(app.cursor_tick < app.score.measure_ticks());
+    assert!(app.cursor_tick < app.score.measure_ticks_at(app.cursor_measure));
     assert!(app.selected.is_none());
 
     // Transport and inspector index the active staff during the same frame.
@@ -3114,6 +3114,65 @@ fn clef_change_dialog_applies_to_the_selected_staff_and_is_undoable() {
     assert_eq!(encore::clefs::clef_at(&app.score, 1, 1), Clef::Treble);
     assert_eq!(encore::clefs::clef_at(&app.score, 0, 1), Clef::Treble);
     assert_eq!(app.score.parts, source.parts, "notes keep their pitches");
+    assert_eq!(app.undo.len(), 1);
+    app.undo();
+    assert_eq!(app.score, source);
+}
+
+#[test]
+fn time_signature_dialog_changes_later_bars_refuses_overflow_and_is_undoable() {
+    let ctx = egui::Context::default();
+    configure_context(&ctx);
+    let mut source = Score::blank();
+    source.parts[0].measures[3]
+        .notes
+        .push(event(0, Duration::Whole, &[60]));
+    let mut app = controller(source.clone());
+    app.cursor_measure = 2;
+    app.open_meters();
+    let plain = egui::Modifiers::NONE;
+    let mut frame = 0;
+    let mut press = |app: &mut EncoreApp, label: &str| {
+        let mut target = None;
+        for _ in 0..3 {
+            let output = ctx.run(raw_input(frame, vec![], plain), |ctx| app.ui(ctx));
+            target = visible_text_rect(&output, label);
+            frame += 1;
+        }
+        let position = target
+            .unwrap_or_else(|| panic!("{label} must be visible"))
+            .center();
+        for pressed in [true, false] {
+            let _ = ctx.run(
+                raw_input(
+                    frame,
+                    vec![
+                        egui::Event::PointerMoved(position),
+                        egui::Event::PointerButton {
+                            pos: position,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: plain,
+                        },
+                    ],
+                    plain,
+                ),
+                |ctx| app.ui(ctx),
+            );
+            frame += 1;
+        }
+    };
+    // Bar 4 holds a whole note, so 3/4 from bar 3 is refused unchanged.
+    app.meters_editor_set_for_test(3, 4);
+    press(&mut app, "Apply time signature");
+    assert_eq!(app.score, source);
+    assert!(app.status.contains("extend past"), "{}", app.status);
+    // 6/4 leaves room for every note.
+    app.meters_editor_set_for_test(6, 4);
+    press(&mut app, "Apply time signature");
+    assert_eq!(app.score.meter_at(1), (4, 4));
+    assert_eq!(app.score.meter_at(2), (6, 4));
+    assert_eq!(app.score.parts, source.parts);
     assert_eq!(app.undo.len(), 1);
     app.undo();
     assert_eq!(app.score, source);

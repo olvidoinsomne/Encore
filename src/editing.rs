@@ -85,6 +85,9 @@ pub struct RegionClip {
     pub time_numerator: u8,
     pub time_denominator: u8,
     pub key_fifths: i8,
+    /// Each copied measure's meter when they are not all the opening one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub meters: Vec<(u8, u8)>,
     /// Staff rows containing equal numbers of complete measures.
     pub measures: Vec<Vec<Measure>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -152,6 +155,20 @@ impl RegionClip {
         score.time_denominator = self.time_denominator;
         score.key_fifths = self.key_fifths;
         score.notation = self.notation.clone();
+        score.notation.meters = self
+            .meters
+            .iter()
+            .enumerate()
+            .skip(1)
+            .map(
+                |(measure, &(numerator, denominator))| crate::meters::MeterChange {
+                    measure,
+                    numerator,
+                    denominator,
+                },
+            )
+            .collect();
+        crate::meters::normalize(&mut score);
         score.validate()
     }
     pub fn encode(&self) -> Result<String, String> {
@@ -216,6 +233,7 @@ fn ensure_known_fields(object: &Map<String, Value>) -> Result<(), String> {
             "layout",
             "keys",
             "clefs",
+            "meters",
         ]
         .contains(&key.as_str())
         {
@@ -495,9 +513,18 @@ pub fn copy_region(score: &Score, region: &Region) -> Result<RegionClip, String>
         } else {
             1
         },
-        time_numerator: score.time_numerator,
-        time_denominator: score.time_denominator,
+        time_numerator: score.meter_at(region.start).0,
+        time_denominator: score.meter_at(region.start).1,
         key_fifths: score.key_fifths,
+        meters: if (region.start..=region.end)
+            .all(|measure| score.meter_at(measure) == score.meter_at(region.start))
+        {
+            Vec::new()
+        } else {
+            (region.start..=region.end)
+                .map(|measure| score.meter_at(measure))
+                .collect()
+        },
         measures: region
             .staves
             .iter()
@@ -711,9 +738,17 @@ pub fn paste_region(
             ids,
         )?;
     }
-    if (score.time_numerator, score.time_denominator)
-        != (clip.time_numerator, clip.time_denominator)
-    {
+    let count = score.measure_count();
+    let mismatched = (0..clip.measures.first().map_or(0, Vec::len)).any(|offset| {
+        let copied = clip
+            .meters
+            .get(offset)
+            .copied()
+            .unwrap_or((clip.time_numerator, clip.time_denominator));
+        // Measures appended past the end continue the last meter.
+        score.meter_at((start + offset).min(count.saturating_sub(1))) != copied
+    });
+    if mismatched {
         return Err("Region pasting requires matching time signatures.".into());
     }
     if start > score.measure_count() {
@@ -1042,6 +1077,7 @@ fn remap_measures(score: &mut Score, mapping: &[Option<usize>]) -> Result<(), St
         .map(|measure| crate::keys::key_at(score, measure))
         .collect::<Vec<_>>();
     let old_clefs = crate::clefs::snapshot(score, mapping.len());
+    let old_meters = crate::meters::snapshot(score, mapping.len());
     let mut notation = checked_notation(&score.notation)?;
     let map_measure = |measure: usize| mapping.get(measure).copied().flatten();
     for key in [
@@ -1127,6 +1163,7 @@ fn remap_measures(score: &mut Score, mapping: &[Option<usize>]) -> Result<(), St
     score.notation = from_notation(notation)?;
     crate::keys::remap(score, &old_keys, mapping);
     crate::clefs::remap(score, &old_clefs, mapping);
+    crate::meters::remap(score, &old_meters, mapping);
     crate::layout::remap_measures(&mut score.notation.layout, mapping);
     for part in &mut score.notation.parts {
         crate::layout::remap_measures(&mut part.layout, mapping);

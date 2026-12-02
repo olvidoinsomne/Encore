@@ -57,8 +57,8 @@ pub(super) fn horizontal_requirement(score: &Score, parts: &[usize], measure: us
     if groups.is_empty() {
         return 0.0;
     }
-    let ticks = score.measure_ticks();
-    let beat = (PPQ * 4 / u32::from(score.time_denominator.max(1))).max(1);
+    let ticks = score.measure_ticks_at(measure);
+    let beat = score.beat_ticks_at(measure).max(1);
     let mut times = BTreeSet::from([0, ticks]);
     for time in (0..ticks).step_by(beat as usize) {
         times.insert(time);

@@ -380,7 +380,7 @@ impl GraceCollector {
         if !self.pending.is_empty() {
             warnings.add("Grace notes with no following principal entry were omitted; explicit after-grace groups are retained.");
         }
-        let mt = score.measure_ticks();
+        let timing = crate::meters::Timing::new(score);
         for raw in self.groups {
             let Some(target) = mapping.get(&(raw.at.staff, raw.at.voice.clone())) else {
                 return Err("Grace notes refer to an unknown source voice.".into());
@@ -390,8 +390,8 @@ impl GraceCollector {
                 voice: target.voice,
                 part: target.part,
                 layer: target.layer,
-                measure: raw.at.measure + raw.at.tick as usize / mt as usize,
-                tick: raw.at.tick % mt,
+                measure: timing.normalize(raw.at.measure, raw.at.tick).0,
+                tick: timing.normalize(raw.at.measure, raw.at.tick).1,
             };
             if raw.own && !group.slur_to_main && !raw.slurs.is_empty() {
                 warnings.add("A grace slur to an unsupported endpoint was omitted.");

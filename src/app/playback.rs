@@ -36,10 +36,10 @@ impl EncoreApp {
             return Err("Choose an ordered playback-bar range within the performed score.".into());
         }
         let map = encore::expressions::TempoMap::new(&self.score)?;
-        let ticks = f64::from(self.score.measure_ticks());
+        let starts = encore::meters::performed_starts(&self.score, &order);
         Ok((
-            map.seconds_at_tick((first - 1) as f64 * ticks) as f32,
-            map.seconds_at_tick(last as f64 * ticks) as f32,
+            map.seconds_at_tick(starts[first - 1] as f64) as f32,
+            map.seconds_at_tick(starts[last] as f64) as f32,
         ))
     }
     pub(super) fn prepare_playback_start(&mut self) -> Result<(), String> {
@@ -54,9 +54,8 @@ impl EncoreApp {
                 .position(|measure| *measure == self.cursor_measure)
                 .ok_or("The entry cursor is not visited by this score's playback route.")?;
             let map = encore::expressions::TempoMap::new(&self.score)?;
-            map.seconds_at_tick(
-                index as f64 * f64::from(self.score.measure_ticks()) + f64::from(self.cursor_tick),
-            ) as f32
+            let starts = encore::meters::performed_starts(&self.score, &order);
+            map.seconds_at_tick(starts[index] as f64 + f64::from(self.cursor_tick)) as f32
         } else {
             0.0
         };

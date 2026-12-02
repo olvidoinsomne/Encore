@@ -168,7 +168,7 @@ impl Chords {
             };
             symbol.anchor.part = target.part;
             symbol.anchor.layer = 0;
-            if symbol.anchor.tick >= score.measure_ticks() {
+            if symbol.anchor.tick >= score.measure_ticks_at(symbol.anchor.measure) {
                 return Err("Imported chord symbol extends outside its measure.".into());
             }
             score.notation.chords.push(symbol);

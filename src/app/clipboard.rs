@@ -400,7 +400,7 @@ impl EncoreApp {
             .start
             .checked_add(note.checked_ticks()?)
             .ok_or("The event position overflows the score timeline.")?;
-        let bar_ticks = self.score.measure_ticks();
+        let bar_ticks = self.score.measure_ticks_at(self.cursor_measure);
         if end > bar_ticks {
             return Err(
                 "The event crosses the barline. Move the cursor or choose a shorter event.".into(),

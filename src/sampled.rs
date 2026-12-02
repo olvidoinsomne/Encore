@@ -151,6 +151,7 @@ impl SampleBank {
         let mut output = vec![0.0; frames * 2];
         let any_solo = score.parts.iter().any(|part| part.solo && !part.muted);
         let order = crate::repeats::playback_order(score)?;
+        let timing = crate::meters::Timing::new(score);
         let decorated = crate::performance::needed(score)
             .then(|| crate::performance::Timeline::new(score))
             .transpose()?;
@@ -182,7 +183,7 @@ impl SampleBank {
                 } else {
                     timeline_performance(
                         part,
-                        score.measure_ticks(),
+                        &timing,
                         score.tempo,
                         layer,
                         &order,
@@ -592,9 +593,13 @@ fn timeline_order(
     score: Option<(&Score, usize)>,
 ) -> Vec<Command> {
     let performance = score.map(|(score, _)| Performance::new(score));
+    let timing = score.map_or_else(
+        || crate::meters::Timing::uniform(measure_ticks, part.measures.len()),
+        |(score, _)| crate::meters::Timing::new(score),
+    );
     timeline_performance(
         part,
-        measure_ticks,
+        &timing,
         tempo,
         layer,
         order,
@@ -623,7 +628,7 @@ impl<'a> Performance<'a> {
 }
 fn timeline_performance(
     part: &Part,
-    measure_ticks: u32,
+    timing: &crate::meters::Timing,
     tempo: u16,
     layer: u8,
     order: &[usize],
@@ -631,7 +636,7 @@ fn timeline_performance(
     performance: Option<&Performance<'_>>,
 ) -> Vec<Command> {
     let score = performance.map(|performance| (performance.score, part_index));
-    let notes: Vec<_> = crate::repeats::events(part, measure_ticks, order)
+    let notes: Vec<_> = crate::repeats::events(part, timing, order)
         .into_iter()
         .filter(|event| event.note.lane() == layer)
         .collect();
@@ -672,11 +677,7 @@ fn timeline_performance(
                     .take_while(|(_, note)| note.tick <= end)
                     .find(|(_, note)| {
                         note.tick == end
-                            && crate::repeats::written_adjacent(
-                                &notes[current],
-                                note,
-                                measure_ticks,
-                            )
+                            && crate::repeats::written_adjacent(&notes[current], note, timing)
                             && note.note.pitches.iter().any(|p| p.midi() == midi)
                     });
                 let Some((next_index, next_note)) = next else {
@@ -693,6 +694,7 @@ fn timeline_performance(
             let overlap = score.map_or(0, |(score, part)| {
                 crate::repeats::legato_extension(
                     score,
+                    timing,
                     part,
                     &notes[current],
                     notes.get(current + 1),
@@ -961,7 +963,7 @@ mod tests {
         let mut score = score();
         score.parts[0].measures[0].notes =
             vec![note(0, &[]), note(PPQ, &[60]), note(PPQ * 2, &[60])];
-        let events = timeline(&score.parts[0], score.measure_ticks(), score.tempo, 0);
+        let events = timeline(&score.parts[0], score.measure_ticks_at(0), score.tempo, 0);
         assert_eq!(
             events,
             vec![
@@ -996,7 +998,7 @@ mod tests {
         first.tied = true;
         score.parts[0].measures[0].notes = vec![first];
         score.parts[0].measures[1].notes = vec![note(0, &[60, 67])];
-        let events = timeline(&score.parts[0], score.measure_ticks(), score.tempo, 0);
+        let events = timeline(&score.parts[0], score.measure_ticks_at(0), score.tempo, 0);
         let ons: Vec<_> = events
             .iter()
             .filter(|e| matches!(e.kind, Kind::On(_)))
@@ -1022,7 +1024,7 @@ mod tests {
         let mut event = note(120, &[67]);
         event.staccato = true;
         score.parts[0].measures[0].notes = vec![event];
-        let events = timeline(&score.parts[0], score.measure_ticks(), score.tempo, 0);
+        let events = timeline(&score.parts[0], score.measure_ticks_at(0), score.tempo, 0);
         let frames_per_tick = 60.0_f64 * SAMPLE_RATE as f64 / (137.0 * PPQ as f64);
         assert_eq!(events[0].frame, (120.0 * frames_per_tick).round() as usize);
         assert_eq!(
@@ -1039,7 +1041,7 @@ mod tests {
         event.velocity = 80;
         event.articulations = vec![Articulation::Accent, Articulation::Staccatissimo];
         score.parts[0].measures[0].notes = vec![event];
-        let events = timeline(&score.parts[0], score.measure_ticks(), score.tempo, 0);
+        let events = timeline(&score.parts[0], score.measure_ticks_at(0), score.tempo, 0);
         assert_eq!(events[0].kind, Kind::On(92));
         assert_eq!(events[1].kind, Kind::Off);
         let frames_per_tick =
@@ -1320,7 +1322,7 @@ mod tests {
                 note
             })
             .collect();
-        let events = timeline(&score.parts[0], score.measure_ticks(), 120, 0);
+        let events = timeline(&score.parts[0], score.measure_ticks_at(0), 120, 0);
         let onsets = events
             .iter()
             .filter(|event| matches!(event.kind, Kind::On(_)))
@@ -1330,7 +1332,7 @@ mod tests {
         assert_eq!(events.last().unwrap().frame, 22050);
         score.parts[0].measures[0].notes[0].tied = true;
         score.parts[0].measures[0].notes[1].tied = true;
-        let tied = timeline(&score.parts[0], score.measure_ticks(), 120, 0);
+        let tied = timeline(&score.parts[0], score.measure_ticks_at(0), 120, 0);
         assert_eq!(tied.len(), 2);
         assert_eq!(tied[1].frame, 22050);
     }
@@ -1343,8 +1345,8 @@ mod tests {
         let mut second = note(480, &[60]);
         second.layer = 1;
         score.parts[0].measures[0].notes = vec![first, second];
-        let upper = timeline(&score.parts[0], score.measure_ticks(), 120, 0);
-        let lower = timeline(&score.parts[0], score.measure_ticks(), 120, 1);
+        let upper = timeline(&score.parts[0], score.measure_ticks_at(0), 120, 0);
+        let lower = timeline(&score.parts[0], score.measure_ticks_at(0), 120, 1);
         assert_eq!(upper.len(), 2);
         assert_eq!(lower.len(), 2);
         assert_eq!((upper[0].frame, upper[1].frame), (0, 22050));
@@ -1363,7 +1365,7 @@ mod tests {
         assert_eq!(order, [0, 0, 1]);
         let events = timeline_order(
             &score.parts[0],
-            score.measure_ticks(),
+            score.measure_ticks_at(0),
             120,
             0,
             &order,
@@ -1402,7 +1404,7 @@ mod tests {
             .push(Slur::new(start, Anchor { tick: 480, ..start }));
         let events = timeline_order(
             &score.parts[0],
-            score.measure_ticks(),
+            score.measure_ticks_at(0),
             120,
             0,
             &[0, 0, 1],
@@ -1457,7 +1459,7 @@ mod tests {
         ));
         let events = timeline_order(
             &score.parts[0],
-            score.measure_ticks(),
+            score.measure_ticks_at(0),
             120,
             0,
             &[0, 1],

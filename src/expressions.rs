@@ -150,12 +150,12 @@ impl TempoChange {
     }
 }
 pub fn tick(score: &Score, at: TimePoint) -> u64 {
-    at.measure as u64 * u64::from(score.measure_ticks()) + u64::from(at.tick)
+    score.measure_start(at.measure) + u64::from(at.tick)
 }
 fn point(score: &Score, at: TimePoint, end: bool) -> bool {
     at.measure < score.measure_count()
-        && at.tick <= score.measure_ticks()
-        && (end || at.tick < score.measure_ticks())
+        && at.tick <= score.measure_ticks_at(at.measure)
+        && (end || at.tick < score.measure_ticks_at(at.measure))
 }
 fn anchor(score: &Score, at: Anchor, end: bool) -> bool {
     at.part < score.parts.len() && at.layer < 4 && at.voice < 2 && point(score, at.into(), end)
@@ -253,12 +253,22 @@ struct Lane {
 }
 /// Sorted staff/layer indexes keep playback lookup logarithmic in score size.
 pub struct ExpressionMap {
-    width: u64,
+    /// Score-timeline start of each measure, plus the end of the score.
+    starts: Vec<u64>,
     lanes: std::collections::BTreeMap<(usize, u8), Lane>,
 }
 impl ExpressionMap {
+    fn start(&self, measure: usize) -> u64 {
+        self.starts
+            .get(measure)
+            .or(self.starts.last())
+            .copied()
+            .unwrap_or(0)
+    }
     pub fn new(score: &Score) -> Self {
-        let width = u64::from(score.measure_ticks());
+        let starts = (0..=score.measure_count())
+            .map(|measure| score.measure_start(measure))
+            .collect::<Vec<_>>();
         let mut lanes = std::collections::BTreeMap::<(usize, u8), Lane>::new();
         for mark in &score.notation.expressions {
             let parts: Vec<_> = if mark.system {
@@ -302,14 +312,10 @@ impl ExpressionMap {
             lane.hairpins
                 .sort_by_key(|line| (line.start.measure, line.start.tick));
         }
-        Self { width, lanes }
+        Self { starts, lanes }
     }
     pub fn velocity(&self, at: Anchor, note: &Note) -> u8 {
-        self.velocity_at_tick(
-            at,
-            note,
-            at.measure as f64 * self.width as f64 + f64::from(at.tick),
-        )
+        self.velocity_at_tick(at, note, self.start(at.measure) as f64 + f64::from(at.tick))
     }
     /// Evaluate the layer envelope at a performed attack's fractional source
     /// tick while retaining the stable principal anchor and velocity context.
@@ -323,9 +329,9 @@ impl ExpressionMap {
         let now = if now.is_finite() {
             now.max(0.)
         } else {
-            at.measure as f64 * self.width as f64 + f64::from(at.tick)
+            self.start(at.measure) as f64 + f64::from(at.tick)
         };
-        let position = |anchor: Anchor| anchor.measure as u64 * self.width + u64::from(anchor.tick);
+        let position = |anchor: Anchor| self.start(anchor.measure) + u64::from(anchor.tick);
         let dynamic = |tick: f64, fallback: u8| {
             let index = lane
                 .dynamics
@@ -478,7 +484,7 @@ pub struct TempoMap {
 impl TempoMap {
     pub fn new(score: &Score) -> Result<Self, String> {
         let order = crate::repeats::playback_order(score)?;
-        let width = u64::from(score.measure_ticks());
+        let performed_starts = crate::meters::performed_starts(score, &order);
         let mut changes: Vec<_> = score
             .notation
             .tempo
@@ -486,7 +492,7 @@ impl TempoMap {
             .map(|change| (tick(score, change.at), change))
             .collect();
         changes.sort_by_key(|(at, _)| *at);
-        let mut boundaries = BTreeSet::from([0, width * score.measure_count() as u64]);
+        let mut boundaries = BTreeSet::from([0, score.total_ticks()]);
         for (at, change) in &changes {
             boundaries.insert(*at);
             if let Some(ramp) = &change.ramp {
@@ -517,8 +523,8 @@ impl TempoMap {
         let mut segments = Vec::new();
         let mut seconds = 0.0;
         for (performed, &source) in order.iter().enumerate() {
-            let left = source as u64 * width;
-            let right = left + width;
+            let left = score.measure_start(source);
+            let right = left + u64::from(score.measure_ticks_at(source));
             let mut points = vec![left];
             points.extend(
                 boundaries
@@ -533,7 +539,7 @@ impl TempoMap {
                 if segments.len() >= 200_000 {
                     return Err("Tempo/repeat expansion exceeds 200,000 timing segments.".into());
                 }
-                let start = performed as f64 * width as f64 + (pair[0] - left) as f64;
+                let start = performed_starts[performed] as f64 + (pair[0] - left) as f64;
                 let end = start + (pair[1] - pair[0]) as f64;
                 let mut segment = Segment {
                     start,
@@ -550,7 +556,7 @@ impl TempoMap {
         }
         Ok(Self {
             segments,
-            ticks: order.len() as f64 * width as f64,
+            ticks: *performed_starts.last().unwrap_or(&0) as f64,
             seconds,
         })
     }
@@ -706,7 +712,7 @@ mod tests {
         });
         let map = TempoMap::new(&score).unwrap();
         let mut samples = map.midi_tempos();
-        samples.push(((score.measure_count() as u32) * score.measure_ticks(), 0));
+        samples.push((score.total_ticks() as u32, 0));
         let seconds: f64 = samples
             .windows(2)
             .map(|pair| {

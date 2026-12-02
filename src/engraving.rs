@@ -179,9 +179,9 @@ fn temporal_spacing(
     offsets: &VoiceOffsets,
     ornaments: &ornaments::Index<'_>,
 ) -> Arc<[(f32, f32)]> {
-    let ticks = score.measure_ticks().max(1);
+    let ticks = score.measure_ticks_at(measure).max(1);
     let mut times = BTreeSet::from([0, ticks]);
-    let beat = (PPQ * 4 / u32::from(score.time_denominator.max(1))).max(1);
+    let beat = score.beat_ticks_at(measure).max(1);
     for position in (0..ticks).step_by(beat as usize) {
         times.insert(position);
     }
@@ -678,7 +678,6 @@ pub fn engrave(score: &Score, options: &EngravingOptions) -> Vec<Page> {
         return pages;
     }
     let count = score.measure_count().max(1);
-    let ticks = score.measure_ticks().max(1);
     let pitches = display::Index::new(score);
     let styles = score
         .notation
@@ -922,13 +921,14 @@ pub fn engrave(score: &Score, options: &EngravingOptions) -> Vec<Page> {
                     clef(page, left + 17.0, y, opening);
                     key_signature(page, left + 38.0, y, opening, key);
                 }
-                if measure == 0 {
+                if shows_meter(score, measure) {
+                    let (numerator, denominator) = score.meter_at(measure);
                     time_signature(
                         page,
                         left + 42.0 + key.unsigned_abs() as f32 * 7.0,
                         y,
-                        score.time_numerator,
-                        score.time_denominator,
+                        numerator,
+                        denominator,
                     );
                 }
                 let mut x = left;
@@ -945,6 +945,18 @@ pub fn engrave(score: &Score, options: &EngravingOptions) -> Vec<Page> {
                             crate::clefs::clef_at(score, part_index, m),
                             old,
                             new,
+                        );
+                    }
+                    if offset > 0 && crate::meters::change_at(score, m).is_some() {
+                        let (numerator, denominator) = score.meter_at(m);
+                        time_signature(
+                            page,
+                            x + 8.0
+                                + key_change_extent(score, &parts, m)
+                                + meter_glyph_width((numerator, denominator)) * 0.5,
+                            y,
+                            numerator,
+                            denominator,
                         );
                     }
                     let content_x =
@@ -1024,11 +1036,11 @@ pub fn engrave(score: &Score, options: &EngravingOptions) -> Vec<Page> {
             groups.draw(page, score, chunk, measure, bars, group_label_x);
             if let Some(beat) = options.playhead {
                 let absolute = beat * PPQ as f32;
-                let first = measure as f32 * ticks as f32;
-                let end = (measure + bars) as f32 * ticks as f32;
+                let first = score.measure_start(measure) as f32;
+                let end = score.measure_start(measure + bars) as f32;
                 if absolute >= first && absolute < end {
-                    let m = (absolute / ticks as f32).floor() as usize;
-                    let within_measure = absolute % ticks as f32;
+                    let (m, within) = score.locate(absolute.max(0.0) as u64);
+                    let within_measure = within as f32 + absolute.fract();
                     if let Some(region) = page
                         .staves
                         .iter()
@@ -1631,7 +1643,7 @@ fn draw_measure_layer(
         .map(|m| m.notes.as_slice())
         .unwrap_or(&[]);
     let paired = paired_layers(notes);
-    let ticks = score.measure_ticks().max(1);
+    let ticks = score.measure_ticks_at(region.measure).max(1);
     if notes.is_empty() {
         whole_rest(
             page,
@@ -1967,10 +1979,8 @@ fn draw_measure_layer(
         gap_rests(page, &rest_region, previous_end, ticks);
     }
     // Beam within beats. A rest or duration boundary always breaks a group.
-    let beat = if score.time_denominator == 8
-        && score.time_numerator >= 6
-        && score.time_numerator.is_multiple_of(3)
-    {
+    let (numerator, denominator) = score.meter_at(region.measure);
+    let beat = if denominator == 8 && numerator >= 6 && numerator.is_multiple_of(3) {
         PPQ * 3 / 2
     } else {
         PPQ
@@ -2975,19 +2985,47 @@ fn system_key(score: &Score, parts: &[usize], measure: usize) -> i8 {
 /// Clef, key and (on the first system) meter before a system's first note.
 fn system_header(score: &Score, parts: &[usize], measure: usize) -> f32 {
     49.0 + system_key(score, parts, measure).unsigned_abs() as f32 * 7.0
-        + if measure == 0 { 26.0 } else { 0.0 }
+        + if shows_meter(score, measure) {
+            26.0
+        } else {
+            0.0
+        }
 }
 
 /// Space before the first note of a measure that does not start a system,
 /// including any key change drawn after its barline.
 fn measure_lead(score: &Score, parts: &[usize], measure: usize) -> f32 {
-    let change = match crate::keys::change_at(score, measure) {
+    let meter = if shows_meter(score, measure) {
+        // Clear of the opening note's accidental, which extends into the lead.
+        meter_glyph_width(score.meter_at(measure)) + 22.0
+    } else {
+        0.0
+    };
+    13.0 + key_change_extent(score, parts, measure) + meter
+}
+
+/// Width of a key change drawn after a barline inside a system, with its gap.
+fn key_change_extent(score: &Score, parts: &[usize], measure: usize) -> f32 {
+    match crate::keys::change_at(score, measure) {
         Some((old, new)) if pitched(score, parts) => {
             (crate::keys::cancelled(old, new) + new.unsigned_abs() as usize) as f32 * 7.0 + 9.0
         }
         _ => 0.0,
-    };
-    13.0 + change
+    }
+}
+
+/// Width of a drawn time signature: its widest number.
+fn meter_glyph_width((numerator, denominator): (u8, u8)) -> f32 {
+    numerator
+        .to_string()
+        .len()
+        .max(denominator.to_string().len()) as f32
+        * 11.0
+}
+
+/// A time signature is shown at the opening and wherever the meter changes.
+fn shows_meter(score: &Score, measure: usize) -> bool {
+    measure == 0 || crate::meters::change_at(score, measure).is_some()
 }
 
 fn percussion_clef(page: &mut Page, x: f32, center: f32) {

@@ -137,7 +137,7 @@ pub(super) fn draw(page: &mut Page, score: &Score) {
         let first = &regions[0];
         let last = regions.last().unwrap();
         let start_pos = (first.measure, 0);
-        let end_pos = (last.measure, score.measure_ticks());
+        let end_pos = (last.measure, score.measure_ticks_at(last.measure));
         for lyric in score
             .notation
             .lyrics

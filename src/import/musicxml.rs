@@ -154,6 +154,7 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
     let mut ornament_sets = Vec::new();
     let mut tremolo_sets = Vec::new();
     let mut initial_meter = None;
+    let mut meter_changes = BTreeMap::<usize, (u8, u8)>::new();
     let mut initial_key = None;
     let mut key_changes = BTreeMap::<usize, i8>::new();
     let mut clef_changes = Vec::new();
@@ -236,9 +237,13 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
         let mut default_diatonic = None;
         let mut divisions = None;
         let mut velocities = BTreeMap::new();
-        let mut part_meter = (4_u8, 4_u8);
+        let mut part_meter = initial_meter.unwrap_or((4_u8, 4_u8));
         for (measure_index, measure) in measures.iter().enumerate() {
             let context = format!("{}, measure {}", info.name, measure_index + 1);
+            // Parts that omit a time signature follow the one declared earlier.
+            if let Some(&meter) = meter_changes.get(&measure_index) {
+                part_meter = meter;
+            }
             let mut cursor = 0_u32;
             let mut chord_start = None;
             let mut events: BTreeMap<(u32, String), Vec<Event>> = BTreeMap::new();
@@ -270,14 +275,22 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
                                     .ok_or("Time signature is missing beat-type.")?,
                             );
                             check_meter(part_meter)?;
-                            if let Some(first) = initial_meter {
+                            if measure_index == 0 {
+                                if let Some(first) = initial_meter {
+                                    if first != part_meter {
+                                        return Err("This score uses different simultaneous meters. Encore requires every staff to share one time signature.".into());
+                                    }
+                                } else {
+                                    initial_meter = Some(part_meter);
+                                    score.time_numerator = part_meter.0;
+                                    score.time_denominator = part_meter.1;
+                                }
+                            } else if let Some(&first) = meter_changes.get(&measure_index) {
                                 if first != part_meter {
-                                    return Err("This score changes time signature or uses different simultaneous meters. Encore currently requires one time signature for the whole score.".into());
+                                    return Err("This score uses different simultaneous meters. Encore requires every staff to share one time signature.".into());
                                 }
                             } else {
-                                initial_meter = Some(part_meter);
-                                score.time_numerator = part_meter.0;
-                                score.time_denominator = part_meter.1;
+                                meter_changes.insert(measure_index, part_meter);
                             }
                         }
                         for transposition in item.children().filter(|n| n.has_tag_name("transpose"))
@@ -651,7 +664,9 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
                                     .map_err(|_| "Invalid Encore voice launch position.")
                             })
                             .transpose()?;
-                        if voice_launch.is_some_and(|launch| launch >= score.measure_ticks()) {
+                        if voice_launch.is_some_and(|launch| {
+                            launch >= crate::meters::ticks(part_meter.0, part_meter.1)
+                        }) {
                             return Err("Encore voice launch is outside its measure.".into());
                         }
                         if !events.contains_key(&key)
@@ -777,8 +792,7 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
                     _ => (),
                 }
             }
-            let meter = initial_meter.unwrap_or(part_meter);
-            let measure_ticks = u32::from(meter.0) * PPQ * 4 / u32::from(meter.1);
+            let measure_ticks = crate::meters::ticks(part_meter.0, part_meter.1);
             let extent = events
                 .values()
                 .flat_map(|events| events.iter())
@@ -805,7 +819,7 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
             tremolos.shift(measure_index, pickup_shift);
             if extent > measure_ticks {
                 return Err(format!(
-                    "{context}: music extends beyond the fixed time signature."
+                    "{context}: music extends beyond the measure's time signature."
                 ));
             }
             for (key, events) in events {
@@ -985,6 +999,19 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
         warnings.add("No explicit tempo was found; playback uses 120 quarter notes per minute. Set the tempo to match your intended performance.");
     }
     score.parts = parts;
+    let count = score.measure_count();
+    score.notation.meters = meter_changes
+        .into_iter()
+        .filter(|(measure, _)| *measure < count)
+        .map(
+            |(measure, (numerator, denominator))| crate::meters::MeterChange {
+                measure,
+                numerator,
+                denominator,
+            },
+        )
+        .collect();
+    crate::meters::normalize(&mut score);
     score.notation.layout.groups = super::groups::xml(root, &group_staves, &mut warnings)?;
     for (annotations, mapping) in annotation_sets {
         annotations.finish(&mut score, &mapping, &mut warnings)?;

@@ -480,7 +480,7 @@ mod tests {
                 for measure in &score.parts[0].measures {
                     assert_eq!(
                         measure.notes.last().map(|n| n.start + n.ticks()),
-                        Some(score.measure_ticks())
+                        Some(score.measure_ticks_at(0))
                     );
                     for note in &measure.notes {
                         assert!((1..=127).contains(&note.velocity));

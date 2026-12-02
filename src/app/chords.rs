@@ -60,7 +60,9 @@ impl EncoreApp {
                 voice: 0,
                 part: self.active_part,
                 measure: self.cursor_measure,
-                tick: self.cursor_tick.min(self.score.measure_ticks() - 1),
+                tick: self
+                    .cursor_tick
+                    .min(self.score.measure_ticks_at(self.cursor_measure) - 1),
                 layer: 0,
             });
         anchor.layer = 0;
@@ -129,7 +131,7 @@ impl EncoreApp {
         }
         self.active_part = part;
         self.cursor_measure = measure;
-        self.cursor_tick = tick.min(self.score.measure_ticks() - 1);
+        self.cursor_tick = tick.min(self.score.measure_ticks_at(measure) - 1);
         self.selected = None;
         self.load_chord_draft();
         true
@@ -207,9 +209,9 @@ impl EncoreApp {
     }
     fn advance_chord(&mut self, backward: bool, measure: bool) {
         let anchor = self.chord_anchor();
-        let ticks = self.score.measure_ticks();
+        let ticks = self.score.measure_ticks_at(anchor.measure);
         let mut positions = (0..ticks)
-            .step_by(self.score.beat_ticks().max(1) as usize)
+            .step_by(self.score.beat_ticks_at(anchor.measure).max(1) as usize)
             .collect::<Vec<_>>();
         positions.extend(
             self.score.parts[anchor.part].measures[anchor.measure]
@@ -249,7 +251,7 @@ impl EncoreApp {
                 if measure {
                     0
                 } else {
-                    ticks.saturating_sub(self.score.beat_ticks())
+                    ticks.saturating_sub(self.score.beat_ticks_at(anchor.measure))
                 },
             )
         } else {
@@ -350,7 +352,7 @@ impl EncoreApp {
         let mut previous = false;
         let mut delete = false;
         egui::Window::new("Chord symbols and fretboards").open(&mut open).default_width(550.).max_width((ctx.content_rect().width()-48.).max(280.)).max_height((ctx.content_rect().height()-48.).max(240.)).vscroll(true).show(ctx,|ui|{
-        let anchor=self.chord_anchor();ui.label(format!("{} · measure {} · beat {:.2} · stack {}",self.score.parts[anchor.part].name,anchor.measure+1,anchor.tick as f32/self.score.beat_ticks() as f32+1.,self.chord_editor.slot+1));ui.label("Enter written chord names in a transposed part. The source keeps concert pitches.");
+        let anchor=self.chord_anchor();ui.label(format!("{} · measure {} · beat {:.2} · stack {}",self.score.parts[anchor.part].name,anchor.measure+1,anchor.tick as f32/self.score.beat_ticks_at(anchor.measure) as f32+1.,self.chord_editor.slot+1));ui.label("Enter written chord names in a transposed part. The source keeps concert pitches.");
         let response=ui.add(egui::TextEdit::singleline(&mut self.chord_editor.draft).hint_text("Cmaj7, Am7, Bb7(b9)/D, C6/9, N.C."));
 if response.changed(){self.chord_editor.frame=None;}
 if response.lost_focus()&&ui.input(|input|input.key_pressed(egui::Key::Enter)){apply=true;}

@@ -177,17 +177,18 @@ impl Styles {
             .collect();
     }
     pub fn finish(self, score: &mut Score, mapping: &super::VoiceMapping) -> Result<(), String> {
-        let mt = score.measure_ticks();
+        let timing = crate::meters::Timing::new(score);
         for (at, raw) in self.entries {
             let Some(target) = mapping.get(&(at.staff, at.voice)) else {
                 return Err("Entry engraving references an unknown source voice.".into());
             };
+            let (measure, tick) = timing.normalize(at.measure, at.tick);
             let anchor = Anchor {
                 voice: target.voice,
                 part: target.part,
                 layer: target.layer,
-                measure: at.measure + at.tick as usize / mt as usize,
-                tick: at.tick % mt,
+                measure,
+                tick,
             };
             let mut style = raw.style;
             style.anchor = anchor;

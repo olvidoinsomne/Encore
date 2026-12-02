@@ -260,15 +260,16 @@ pub(crate) struct PlaybackEvent<'a> {
 
 pub(crate) fn events<'a>(
     part: &'a Part,
-    measure_ticks: u32,
+    timing: &crate::meters::Timing,
     order: &[usize],
 ) -> Vec<PlaybackEvent<'a>> {
     let mut events = Vec::new();
+    let starts = timing.performed_starts(order);
     for (performed, &source) in order.iter().enumerate() {
         if let Some(measure) = part.measures.get(source) {
             for note in &measure.notes {
                 events.push(PlaybackEvent {
-                    tick: performed as u64 * u64::from(measure_ticks) + u64::from(note.start),
+                    tick: starts[performed] + u64::from(note.start),
                     measure: source,
                     note,
                 });
@@ -283,12 +284,11 @@ pub(crate) fn events<'a>(
 pub(crate) fn written_adjacent(
     first: &PlaybackEvent<'_>,
     next: &PlaybackEvent<'_>,
-    measure_ticks: u32,
+    timing: &crate::meters::Timing,
 ) -> bool {
-    let source_end = first.measure as u64 * u64::from(measure_ticks)
-        + u64::from(first.note.start)
-        + u64::from(first.note.ticks());
-    let source_start = next.measure as u64 * u64::from(measure_ticks) + u64::from(next.note.start);
+    let source_end =
+        timing.start(first.measure) + u64::from(first.note.start) + u64::from(first.note.ticks());
+    let source_start = timing.start(next.measure) + u64::from(next.note.start);
     first.note.lane() == next.note.lane()
         && first.tick + u64::from(first.note.ticks()) == next.tick
         && source_end == source_start
@@ -296,6 +296,7 @@ pub(crate) fn written_adjacent(
 
 pub(crate) fn legato_extension(
     score: &Score,
+    timing: &crate::meters::Timing,
     part: usize,
     event: &PlaybackEvent<'_>,
     next: Option<&PlaybackEvent<'_>>,
@@ -305,7 +306,7 @@ pub(crate) fn legato_extension(
     };
     if event.note.playback_shortening() != 0.0
         || event.note.lane() != next.note.lane()
-        || !written_adjacent(event, next, score.measure_ticks())
+        || !written_adjacent(event, next, timing)
         || next.note.pitches.is_empty()
         || event.note.pitches.iter().any(|pitch| {
             next.note

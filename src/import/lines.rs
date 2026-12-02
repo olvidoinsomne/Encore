@@ -378,7 +378,7 @@ impl Lines {
         if !self.open.is_empty() {
             return Err("A performance line is missing its closing endpoint.".into());
         }
-        let width = u64::from(score.measure_ticks());
+        let timing = crate::meters::Timing::new(score);
         let count = score.measure_count();
         let anchor = |source: &SourceAnchor| -> Result<Anchor, String> {
             let target = mapping
@@ -390,11 +390,11 @@ impl Lines {
                         .map(|(_, v)| v)
                 })
                 .ok_or("Performance line references a missing staff/voice.")?;
-            let total = source.measure as u64 * width + u64::from(source.tick);
-            let (measure, tick) = if total == count as u64 * width {
-                (count - 1, width as u32)
+            let total = timing.start(source.measure) + u64::from(source.tick);
+            let (measure, tick) = if total == timing.end() {
+                (count - 1, timing.length(count - 1))
             } else {
-                ((total / width) as usize, (total % width) as u32)
+                timing.locate(total)
             };
             Ok(Anchor {
                 voice: target.voice,

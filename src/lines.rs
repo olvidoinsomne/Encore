@@ -79,8 +79,8 @@ fn position(score: &Score, at: Anchor, end: bool) -> bool {
         && at.measure < score.measure_count()
         && at.layer < 4
         && at.voice < 2
-        && at.tick <= score.measure_ticks()
-        && (end || at.tick < score.measure_ticks())
+        && at.tick <= score.measure_ticks_at(at.measure)
+        && (end || at.tick < score.measure_ticks_at(at.measure))
 }
 pub fn validate(score: &Score) -> Result<(), String> {
     if score.notation.lines.len() > 10_000 {
@@ -100,10 +100,7 @@ pub fn validate(score: &Score) -> Result<(), String> {
                     entry_positions
                         .entry((part, note.lane()))
                         .or_default()
-                        .push(
-                            measure as u64 * u64::from(score.measure_ticks())
-                                + u64::from(note.start),
-                        );
+                        .push(score.measure_start(measure) + u64::from(note.start));
                 }
             }
         }
@@ -211,10 +208,10 @@ fn validate_sostenuto(score: &Score) -> Result<(), String> {
     for (part, p) in score.parts.iter().enumerate() {
         for (measure, m) in p.measures.iter().enumerate() {
             for n in &m.notes {
-                lanes.entry((part, n.lane())).or_default().push((
-                    measure as u64 * u64::from(score.measure_ticks()) + u64::from(n.start),
-                    n,
-                ));
+                lanes
+                    .entry((part, n.lane()))
+                    .or_default()
+                    .push((score.measure_start(measure) + u64::from(n.start), n));
             }
         }
     }
@@ -275,8 +272,7 @@ fn validate_sostenuto(score: &Score) -> Result<(), String> {
                                 voice: layer / 4,
                                 part: line.start.part,
                                 layer: layer % 4,
-                                measure: (lane[j - 1].0 / u64::from(score.measure_ticks()))
-                                    as usize,
+                                measure: score.locate(lane[j - 1].0).0,
                                 tick: lane[j - 1].1.start,
                             },
                             lane[j - 1].1,
@@ -293,7 +289,8 @@ fn validate_sostenuto(score: &Score) -> Result<(), String> {
 }
 type OctaveLanes = std::collections::BTreeMap<(usize, u8), Vec<(u64, u64, i8)>>;
 pub struct PitchIndex {
-    width: u64,
+    /// Score-timeline start of each measure, plus the end of the score.
+    starts: Vec<u64>,
     lanes: OctaveLanes,
 }
 impl PitchIndex {
@@ -315,13 +312,21 @@ impl PitchIndex {
             lane.sort_by_key(|(a, _, _)| *a);
         }
         Self {
-            width: u64::from(score.measure_ticks()),
+            starts: (0..=score.measure_count())
+                .map(|measure| score.measure_start(measure))
+                .collect(),
             lanes,
         }
     }
     pub fn written_pitch(&self, at: Anchor, mut pitch: Pitch) -> Pitch {
         if let Some(lane) = self.lanes.get(&(at.part, at.layer)) {
-            let now = at.measure as u64 * self.width + u64::from(at.tick);
+            let start = self
+                .starts
+                .get(at.measure)
+                .or(self.starts.last())
+                .copied()
+                .unwrap_or(0);
+            let now = start + u64::from(at.tick);
             let i = lane.partition_point(|(a, _, _)| *a <= now);
             if i > 0 && now < lane[i - 1].1 {
                 pitch.octave -= lane[i - 1].2 / 12;

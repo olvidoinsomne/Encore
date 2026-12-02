@@ -43,7 +43,7 @@ Linux verification.
 | Per-pitch chord spelling and independent ties | Partial | Active chord tones now have exact tie subsets, enharmonic respelling and editable tie direction, preserved by native/event-region clipboard, linked transposition, MusicXML and performed playback. Arbitrary continuation controls, tie curvature and complete cross-voice ties remain open. |
 | Clefs and clef changes | Partial | Treble, bass and alto clefs can change at any measure on each staff (Notation → Clef change…). A change is drawn smaller before the preceding barline, doubling as the courtesy clef at a system end; systems start in the current clef. Note placement, key signatures, mouse entry, insert/delete remapping, staff removal, linked parts, MusicXML import/export and MuseScore import follow each bar's clef. Other C/F/G clefs, octave clefs, mid-measure changes (imported ones move to the next barline) and MIDI-independent clef display remain open. |
 | Keys and key changes | Partial | Regional key signatures start at any measure and apply to every pitched staff: Notation → Key change…, cancelling naturals inside a system, the new key at each system start, measure-aware accidentals, entry spelling, diatonic transposition and ornaments, written-part transposition, insert/delete remapping, MusicXML/MuseScore/MIDI import and MusicXML/MIDI export. Courtesy signatures at system ends, mid-measure and per-staff (independent) keys, explicit cancellation options, minor-mode naming and custom/nonlinear keys remain open. |
-| Meter and meter changes | Partial | One constant meter, now with 1–32 beats and power-of-two denominators through 128. Changes, pickup measures, additive/composite, independent and display-only meters remain open. |
+| Meter and meter changes | Partial | Time signatures (1–32 beats, power-of-two denominators through 128) can change at any measure (Notation → Time signature change…). Bar lengths, playback, tempo maps, repeats, entry, clipboard, MusicXML/MuseScore/MIDI import and MusicXML/MIDI export follow each bar's meter; changes that would strand notes are refused. Courtesy time signatures at system ends, compound-meter rest grouping, pickup measures, additive/composite, independent and display-only meters remain open. |
 | Accidental display policies | Partial | Per-pitch automatic, forced, hidden, courtesy and parenthesized displays are editable, engraved and retained through native/MusicXML and linked transposition. Regional accidental policies and complete cross-layer/cross-bar rules remain open. |
 | Stem, beam, flag and rest placement | Partial | Anchored stem direction/hiding, beam break/join/flat overrides, head shapes and cue sizing accompany automatic engraving. Manual lengths, arbitrary beam angles/hooks and rest offsets remain open. |
 | Cross-staff notation and beaming | Missing | No source/destination staff relationship for notes or beams. |
@@ -678,3 +678,30 @@ and 159 editor/CLI tests** pass, including a real-frame Clef change dialog test
 with undo and an engraving test confirming middle C moves twelve staff steps
 across a treble-to-bass change. First Light with clef changes on two staves was
 exported and inspected. Mid-measure changes and octave/other clefs remain open.
+
+### Time signature changes
+
+Meter changes are stored as `notation.meters` (measure, numerator,
+denominator) after the opening `time_numerator`/`time_denominator`, so files
+without changes are unchanged. The fixed `measure_ticks()` was removed;
+`Score::measure_ticks_at`, `measure_start`, `locate` and `meters::Timing`
+(bar starts computed once) now drive validation, entry and cursor movement,
+the tempo map, expression envelopes, octave lines, chord playback, repeat
+unrolling, procedural and sampled audio, MIDI and MusicXML export, linked
+part projection, region clipboards (which carry per-bar meters and paste only
+onto matching meters) and every importer. A change is drawn after its barline,
+after any key change, sized by its digit count and clear of the first note's
+accidentals; a system that starts with a change shows it in the header. MIDI
+export emits time signature events along the performed order. MusicXML and
+MuseScore imports retain changes that every staff shares; MIDI import places
+a change at the barline it falls on, or the next one with a warning.
+
+Local qualification on macOS: formatting, all-target Clippy and **451 library
+and 160 editor/CLI tests** pass, including a real-frame dialog test that a
+change stranding notes is refused, round trips through MusicXML and MIDI, and
+playback length across 6/4 and 12/8 bars. Both demos' 36 exported files
+(PDF, SVG, MusicXML, MIDI, WAV and project) are byte-identical to the previous
+commit, confirming scores without changes are unaffected. First Light with
+6/4, 12/8 and 4/4 changes was exported, played (22.2 s, exactly 40 beats at
+108 BPM) and inspected. Courtesy time signatures and compound-meter rest
+grouping remain open; the Finale reader still requires one meter.

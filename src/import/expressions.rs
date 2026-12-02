@@ -281,7 +281,7 @@ impl Expressions {
         mapping: &super::VoiceMapping,
         warnings: &mut Warnings,
     ) -> Result<(), String> {
-        let width = score.measure_ticks();
+        let timing = crate::meters::Timing::new(score);
         let count = score.measure_count();
         let at = |source: &SourceAnchor| -> Result<Anchor, String> {
             let target = mapping
@@ -293,14 +293,11 @@ impl Expressions {
                         .map(|(_, value)| value)
                 })
                 .ok_or("An expression references a missing source staff/voice.")?;
-            let absolute = source.measure as u64 * u64::from(width) + u64::from(source.tick);
-            let (measure, tick) = if absolute == count as u64 * u64::from(width) {
-                (count - 1, width)
+            let absolute = timing.start(source.measure) + u64::from(source.tick);
+            let (measure, tick) = if absolute == timing.end() {
+                (count - 1, timing.length(count - 1))
             } else {
-                (
-                    (absolute / u64::from(width)) as usize,
-                    (absolute % u64::from(width)) as u32,
-                )
+                timing.locate(absolute)
             };
             Ok(Anchor {
                 voice: 0,
@@ -336,11 +333,9 @@ impl Expressions {
             warnings.add("An unfinished tempo dashes line is retained as its initial tempo mark.");
         }
         for mut change in self.tempo {
-            let width = score.measure_ticks();
-            if change.at.tick >= width {
-                change.at.measure += (change.at.tick / width) as usize;
-                change.at.tick %= width;
-            }
+            let timing = crate::meters::Timing::new(score);
+            (change.at.measure, change.at.tick) =
+                timing.normalize(change.at.measure, change.at.tick);
             if let Some(prior) = score
                 .notation
                 .tempo

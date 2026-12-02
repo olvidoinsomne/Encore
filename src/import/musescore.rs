@@ -232,6 +232,7 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
         }
     }
     let mut initial_meter = None;
+    let mut meter_changes = BTreeMap::<usize, (u8, u8)>::new();
     let mut initial_key = None;
     let mut key_changes = BTreeMap::<usize, i8>::new();
     let mut clef_changes = Vec::new();
@@ -295,8 +296,14 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
         let mut staff_clef_changes = BTreeMap::<usize, Clef>::new();
         let mut velocities = BTreeMap::new();
         let mut source_start = 0_i64;
+        let mut staff_meter =
+            initial_meter.unwrap_or((score.time_numerator, score.time_denominator));
         for (measure_index, measure) in measures.iter().enumerate() {
             let context = format!("{}, measure {}", info.name, measure_index + 1);
+            // Staves that omit a time signature follow one declared earlier.
+            if let Some(&meter) = meter_changes.get(&measure_index) {
+                staff_meter = meter;
+            }
             let voices: Vec<_> = measure
                 .children()
                 .filter(|n| n.has_tag_name("voice"))
@@ -327,14 +334,25 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
                         {
                             return Err("Unsupported MuseScore time signature.".into());
                         }
-                        if initial_meter.is_some_and(|first| first != meter) {
-                            return Err("This MuseScore score changes time signature or uses simultaneous different meters. Encore currently requires one time signature for the whole score.".into());
+                        let different = "This MuseScore score uses different simultaneous meters. Encore requires every staff to share one time signature.";
+                        if measure_index == 0 {
+                            if initial_meter.is_some_and(|first| first != meter) {
+                                return Err(different.into());
+                            }
+                            if initial_meter.is_none() {
+                                initial_meter = Some(meter);
+                                score.time_numerator = meter.0;
+                                score.time_denominator = meter.1;
+                            }
+                        } else if meter_changes
+                            .get(&measure_index)
+                            .is_some_and(|first| *first != meter)
+                        {
+                            return Err(different.into());
+                        } else {
+                            meter_changes.insert(measure_index, meter);
                         }
-                        if initial_meter.is_none() {
-                            initial_meter = Some(meter);
-                            score.time_numerator = meter.0;
-                            score.time_denominator = meter.1;
-                        }
+                        staff_meter = meter;
                         if child(item, "stretch").is_some() {
                             return Err("Locally stretched MuseScore time signatures are not supported yet.".into());
                         }
@@ -372,7 +390,7 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
                     _ => (),
                 }
             }
-            let measure_ticks = score.measure_ticks();
+            let measure_ticks = crate::meters::ticks(staff_meter.0, staff_meter.1);
             let actual_ticks = measure
                 .attribute("len")
                 .map(fraction_ticks)
@@ -588,7 +606,7 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
             staff,
             measures.len(),
             division,
-            score.measure_ticks(),
+            score.measure_ticks_at(0),
         )?;
         if !repeat_map.is_empty() {
             if !score.notation.repeats.is_empty() && score.notation.repeats != repeat_map {
@@ -669,6 +687,19 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
         warnings.add("No explicit tempo was found; playback uses MuseScore's default of 120 quarter notes per minute. Set the tempo to match your intended performance.");
     }
     score.parts = parts;
+    let count = score.measure_count();
+    score.notation.meters = meter_changes
+        .into_iter()
+        .filter(|(measure, _)| *measure < count)
+        .map(
+            |(measure, (numerator, denominator))| crate::meters::MeterChange {
+                measure,
+                numerator,
+                denominator,
+            },
+        )
+        .collect();
+    crate::meters::normalize(&mut score);
     score.notation.layout.groups = super::groups::muse(source, &staff_ids, &mut warnings)?;
     for (annotations, mapping) in annotation_sets {
         annotations.finish(&mut score, &mapping, &mut warnings)?;

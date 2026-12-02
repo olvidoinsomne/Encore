@@ -178,7 +178,7 @@ fn channel(index: usize) -> u8 {
     let n = (index % 15) as u8;
     if n >= 9 { n + 1 } else { n }
 }
-fn flattened(part: &Part, measure_ticks: u32) -> Vec<(u32, &Note)> {
+fn flattened<'a>(part: &'a Part, timing: &crate::meters::Timing) -> Vec<(u32, &'a Note)> {
     part.measures
         .iter()
         .enumerate()
@@ -186,7 +186,7 @@ fn flattened(part: &Part, measure_ticks: u32) -> Vec<(u32, &Note)> {
             measure
                 .notes
                 .iter()
-                .map(move |note| (bar as u32 * measure_ticks + note.start, note))
+                .map(move |note| (timing.start(bar) as u32 + note.start, note))
         })
         .collect()
 }
@@ -196,8 +196,8 @@ struct Timeline<'a> {
     ends: HashMap<(u32, u8), usize>,
 }
 impl<'a> Timeline<'a> {
-    fn new(part: &'a Part, measure_ticks: u32) -> Self {
-        let notes = flattened(part, measure_ticks);
+    fn new(part: &'a Part, timing: &crate::meters::Timing) -> Self {
+        let notes = flattened(part, timing);
         let starts = notes
             .iter()
             .enumerate()
@@ -228,7 +228,7 @@ impl<'a> Timeline<'a> {
                 &crate::document::Anchor {
                     voice: self.notes[*i].1.voice,
                     part,
-                    measure: (self.notes[*i].0 / score.measure_ticks()) as usize,
+                    measure: score.locate(u64::from(self.notes[*i].0)).0,
                     tick: self.notes[*i].1.start,
                     layer: self.notes[*i].1.layer,
                 },
@@ -250,7 +250,7 @@ impl<'a> Timeline<'a> {
             &crate::document::Anchor {
                 voice: note.voice,
                 part,
-                measure: (start / score.measure_ticks()) as usize,
+                measure: score.locate(u64::from(start)).0,
                 tick: note.start,
                 layer: note.layer,
             },
@@ -323,10 +323,10 @@ pub fn musicxml(score: &Score) -> String {
     let ornaments = crate::ornaments::MusicXmlIndex::new(score);
     let tremolos = crate::tremolos::Index::new(score);
     let notation = xml_annotations(score, &grace, &lines);
-    let measure_ticks = score.measure_ticks();
+    let timing = crate::meters::Timing::new(score);
     for (pi, part) in score.parts.iter().enumerate() {
         let _ = writeln!(out, "  <part id=\"P{}\">", pi + 1);
-        let timeline = Timeline::new(part, measure_ticks);
+        let timeline = Timeline::new(part, &timing);
         let mut previous_dynamic: [Option<&str>; 4] = [None; 4];
         let layers = (0..8)
             .filter(|layer| {
@@ -338,6 +338,7 @@ pub fn musicxml(score: &Score) -> String {
             .collect::<Vec<_>>();
         let layers = if layers.is_empty() { vec![0] } else { layers };
         for (mi, measure) in part.measures.iter().enumerate() {
+            let measure_ticks = timing.length(mi);
             let _ = writeln!(out, "    <measure number=\"{}\">", mi + 1);
             if mi == 0 {
                 if let Some(staff) = &part.percussion {
@@ -361,7 +362,16 @@ pub fn musicxml(score: &Score) -> String {
                     score.tempo, score.tempo
                 );
             }
-            if part.percussion.is_none() {
+            let time = crate::meters::change_at(score, mi)
+                .map(|(beats, beat_type)| {
+                    format!("<time><beats>{beats}</beats><beat-type>{beat_type}</beat-type></time>")
+                })
+                .unwrap_or_default();
+            if part.percussion.is_some() {
+                if !time.is_empty() {
+                    let _ = writeln!(out, "      <attributes>{time}</attributes>");
+                }
+            } else {
                 let key = crate::keys::change_at(score, mi)
                     .map(|(_, fifths)| format!("<key><fifths>{fifths}</fifths></key>"))
                     .unwrap_or_default();
@@ -371,8 +381,8 @@ pub fn musicxml(score: &Score) -> String {
                         format!("<clef><sign>{sign}</sign><line>{line}</line></clef>")
                     })
                     .unwrap_or_default();
-                if !key.is_empty() || !clef.is_empty() {
-                    let _ = writeln!(out, "      <attributes>{key}{clef}</attributes>");
+                if !key.is_empty() || !time.is_empty() || !clef.is_empty() {
+                    let _ = writeln!(out, "      <attributes>{key}{time}{clef}</attributes>");
                 }
             }
             out.push_str(&expression_directions(score, pi, mi));
@@ -413,7 +423,7 @@ pub fn musicxml(score: &Score) -> String {
                     if note.start > cursor {
                         write_gap(&mut out, note.start - cursor, layer);
                     }
-                    let start = mi as u32 * measure_ticks + note.start;
+                    let start = timing.start(mi) as u32 + note.start;
                     let anchor = crate::document::Anchor {
                         voice: note.voice,
                         part: pi,
@@ -903,9 +913,10 @@ pub fn midi(score: &Score) -> Result<Vec<u8>, String> {
         .transpose()?;
     let expression_map = crate::expressions::ExpressionMap::new(score);
     let style_index = crate::entry_style::Index::new(score);
-    let measure_ticks = score.measure_ticks();
+    let timing = crate::meters::Timing::new(score);
     let order = crate::repeats::playback_order(score)?;
-    let end = measure_ticks * order.len() as u32;
+    let performed_starts = timing.performed_starts(&order);
+    let end = *performed_starts.last().unwrap_or(&0) as u32;
     let tempo = 60_000_000u32 / u32::from(score.tempo);
     let denominator_power = score.time_denominator.trailing_zeros() as u8;
     let mut conductor = vec![
@@ -940,15 +951,31 @@ pub fn midi(score: &Score) -> Result<Vec<u8>, String> {
         // jump back into an earlier key restates that key.
         conductor.retain(|event| !event.bytes.starts_with(&[0xff, 0x59]));
         let mut current = None;
-        for (performed, &source) in crate::repeats::playback_order(score)?.iter().enumerate() {
+        for (performed, &source) in order.iter().enumerate() {
             let key = crate::keys::key_at(score, source);
             if current != Some(key) {
                 conductor.push(Event {
-                    tick: performed as u32 * score.measure_ticks(),
+                    tick: performed_starts[performed] as u32,
                     priority: 0,
                     bytes: meta(0x59, &[key as u8, 0]),
                 });
                 current = Some(key);
+            }
+        }
+    }
+    if !score.notation.meters.is_empty() {
+        // Time signature meta events follow the performed order, like keys.
+        conductor.retain(|event| !event.bytes.starts_with(&[0xff, 0x58]));
+        let mut current = None;
+        for (performed, &source) in order.iter().enumerate() {
+            let meter = score.meter_at(source);
+            if current != Some(meter) {
+                conductor.push(Event {
+                    tick: performed_starts[performed] as u32,
+                    priority: 0,
+                    bytes: meta(0x58, &[meter.0, meter.1.trailing_zeros() as u8, 24, 8]),
+                });
+                current = Some(meter);
             }
         }
     }
@@ -1033,7 +1060,7 @@ pub fn midi(score: &Score) -> Result<Vec<u8>, String> {
                         ],
                     });
                 }
-                for event in crate::repeats::events(part, measure_ticks, &order) {
+                for event in crate::repeats::events(part, &timing, &order) {
                     let anchor = crate::document::Anchor {
                         part: part_index,
                         measure: event.measure,
@@ -1155,7 +1182,7 @@ pub fn midi(score: &Score) -> Result<Vec<u8>, String> {
                             bytes: vec![0xb0 | channel, c.controller, c.value],
                         });
                     }
-                    for event in crate::repeats::events(part, measure_ticks, &order)
+                    for event in crate::repeats::events(part, &timing, &order)
                         .into_iter()
                         .filter(|e| e.note.lane() == layer)
                     {
@@ -1185,7 +1212,7 @@ pub fn midi(score: &Score) -> Result<Vec<u8>, String> {
                         }
                     }
                 } else {
-                    let timeline = crate::repeats::events(part, measure_ticks, &order);
+                    let timeline = crate::repeats::events(part, &timing, &order);
                     let starts: HashMap<_, _> = timeline
                         .iter()
                         .enumerate()
@@ -1250,19 +1277,16 @@ pub fn midi(score: &Score) -> Result<Vec<u8>, String> {
                                     },
                                     previous.note,
                                     midi,
-                                ) && crate::repeats::written_adjacent(
-                                    previous,
-                                    event,
-                                    measure_ticks,
-                                ) && previous
-                                    .note
-                                    .pitches
-                                    .iter()
-                                    .any(|pitch| pitch.midi() == midi)
+                                ) && crate::repeats::written_adjacent(previous, event, &timing)
+                                    && previous
+                                        .note
+                                        .pitches
+                                        .iter()
+                                        .any(|pitch| pitch.midi() == midi)
                             });
                             let tie_out = style_index.ties_forward(&anchor, note, midi)
                                 && following.is_some_and(|next| {
-                                    crate::repeats::written_adjacent(event, next, measure_ticks)
+                                    crate::repeats::written_adjacent(event, next, &timing)
                                         && next
                                             .note
                                             .pitches
@@ -1283,7 +1307,7 @@ pub fn midi(score: &Score) -> Result<Vec<u8>, String> {
                             if !tie_out {
                                 let ticks = note.playback_ticks()
                                     + crate::repeats::legato_extension(
-                                        score, part_index, event, following,
+                                        score, &timing, part_index, event, following,
                                     );
                                 events.push(Event {
                                     tick: start + ticks.max(1),

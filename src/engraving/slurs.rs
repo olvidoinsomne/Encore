@@ -123,7 +123,7 @@ fn fragments<'a>(score: &'a Score, regions: &[StaffRegion]) -> Vec<Fragment<'a>>
             .copied()
             .filter(|s| {
                 position(&s.end) >= (first.measure, 0)
-                    && position(&s.start) < (last.measure, score.measure_ticks())
+                    && position(&s.start) < (last.measure, score.measure_ticks_at(last.measure))
             })
         {
             let above = is_above(score, s);

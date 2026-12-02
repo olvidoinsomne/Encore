@@ -29,8 +29,11 @@ pub fn duration_seconds(score: &Score) -> f32 {
     let Ok(order) = crate::repeats::playback_order(score) else {
         return f32::INFINITY;
     };
-    order.len() as f32 * score.measure_ticks() as f32 / PPQ as f32 * 60.0
-        / score.tempo.max(1) as f32
+    let ticks = *crate::meters::Timing::new(score)
+        .performed_starts(&order)
+        .last()
+        .unwrap_or(&0);
+    ticks as f32 / PPQ as f32 * 60.0 / score.tempo.max(1) as f32
 }
 
 /// Render the entire score to interleaved stereo samples at 44.1 kHz.
@@ -62,13 +65,14 @@ pub(crate) fn render_dry(score: &Score) -> Vec<f32> {
         .flatten();
     let expression_map = crate::expressions::ExpressionMap::new(score);
     let style_index = crate::entry_style::Index::new(score);
+    let timing = crate::meters::Timing::new(score);
     let any_solo = score.parts.iter().any(|p| p.solo && !p.muted);
 
     for (part_index, part) in score.parts.iter().enumerate() {
         if part.muted || (any_solo && !part.solo) || part.volume <= 0.0 {
             continue;
         }
-        let events = crate::repeats::events(part, score.measure_ticks(), &order);
+        let events = crate::repeats::events(part, &timing, &order);
         let mut consumed = HashSet::new();
         let pan = finite_clamp(part.pan, -1.0, 1.0, 0.0);
         let volume = finite_clamp(part.volume, 0.0, 2.0, 0.8);
@@ -107,7 +111,7 @@ pub(crate) fn render_dry(score: &Score) -> Vec<f32> {
                                 && crate::repeats::written_adjacent(
                                     &events[current_index],
                                     e,
-                                    score.measure_ticks(),
+                                    &timing,
                                 )
                                 && e.note.pitches.iter().any(|p| p.midi() == midi)
                         });
@@ -129,6 +133,7 @@ pub(crate) fn render_dry(score: &Score) -> Vec<f32> {
                     .find(|next| next.note.lane() == event.note.lane() && next.tick >= end);
                 let overlap = crate::repeats::legato_extension(
                     score,
+                    &timing,
                     part_index,
                     &events[current_index],
                     following,

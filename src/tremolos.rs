@@ -246,8 +246,8 @@ pub fn validate(score: &Score) -> Result<(), String> {
     Ok(())
 }
 fn tick(score: &Score, a: Anchor) -> u64 {
-    (a.measure as u64)
-        .saturating_mul(u64::from(score.measure_ticks()))
+    score
+        .measure_start(a.measure)
         .saturating_add(u64::from(a.tick))
 }
 pub fn assign(score: &mut Score, mark: Tremolo) -> Result<(), String> {

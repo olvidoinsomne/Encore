@@ -1033,13 +1033,64 @@ impl Score {
         score.parts[4].measures[7].notes = vec![demo_note(0, Duration::Whole, &[86], 58)];
         score
     }
-    /// The displayed meter's beat unit, in exact score ticks.
-    pub fn beat_ticks(&self) -> u32 {
-        PPQ * 4 / u32::from(self.time_denominator.max(1))
+    /// The meter in force in `measure`; measures past the end continue the
+    /// last meter.
+    pub fn meter_at(&self, measure: usize) -> (u8, u8) {
+        self.notation
+            .meters
+            .iter()
+            .rev()
+            .find(|change| change.measure <= measure)
+            .map_or((self.time_numerator, self.time_denominator), |change| {
+                (change.numerator, change.denominator)
+            })
     }
-
-    pub fn measure_ticks(&self) -> u32 {
-        u32::from(self.time_numerator) * PPQ * 4 / u32::from(self.time_denominator.max(1))
+    /// The beat unit of `measure`'s meter, in exact score ticks.
+    pub fn beat_ticks_at(&self, measure: usize) -> u32 {
+        PPQ * 4 / u32::from(self.meter_at(measure).1.max(1))
+    }
+    /// The length of `measure`, in exact score ticks.
+    pub fn measure_ticks_at(&self, measure: usize) -> u32 {
+        let (numerator, denominator) = self.meter_at(measure);
+        crate::meters::ticks(numerator, denominator)
+    }
+    /// Where `measure` starts on the score timeline (repeats not unrolled).
+    pub fn measure_start(&self, measure: usize) -> u64 {
+        let mut start = 0u64;
+        let mut from = 0usize;
+        let mut ticks = crate::meters::ticks(self.time_numerator, self.time_denominator);
+        for change in &self.notation.meters {
+            if change.measure >= measure {
+                break;
+            }
+            start += (change.measure - from) as u64 * u64::from(ticks);
+            from = change.measure;
+            ticks = crate::meters::ticks(change.numerator, change.denominator);
+        }
+        start + (measure - from) as u64 * u64::from(ticks)
+    }
+    /// The length of the whole score timeline.
+    pub fn total_ticks(&self) -> u64 {
+        self.measure_start(self.measure_count())
+    }
+    /// The measure containing score tick `tick`, and the offset within it.
+    /// Positions past the end continue the last meter.
+    pub fn locate(&self, tick: u64) -> (usize, u32) {
+        let mut start = 0u64;
+        let mut from = 0usize;
+        let mut ticks = crate::meters::ticks(self.time_numerator, self.time_denominator);
+        for change in &self.notation.meters {
+            let end = start + (change.measure - from) as u64 * u64::from(ticks);
+            if tick < end {
+                break;
+            }
+            start = end;
+            from = change.measure;
+            ticks = crate::meters::ticks(change.numerator, change.denominator);
+        }
+        let ticks = u64::from(ticks.max(1));
+        let offset = tick - start;
+        (from + (offset / ticks) as usize, (offset % ticks) as u32)
     }
     pub fn measure_count(&self) -> usize {
         self.parts
@@ -1106,7 +1157,6 @@ impl Score {
         if count == 0 || count > MAX_MEASURES {
             return Err(format!("Score must contain 1–{MAX_MEASURES} measures."));
         }
-        let length = self.measure_ticks();
         let mut total_notes = 0usize;
         for (pi, part) in self.parts.iter().enumerate() {
             let context = format!("Staff {} ({})", pi + 1, part.name);
@@ -1129,6 +1179,7 @@ impl Score {
                 return Err(format!("{context}: volume must be 0–1 and pan −1–1."));
             }
             for (mi, measure) in part.measures.iter().enumerate() {
+                let length = self.measure_ticks_at(mi);
                 total_notes += measure.notes.len();
                 if total_notes > MAX_EVENTS {
                     return Err("Score exceeds the 200,000-event limit.".into());

@@ -93,6 +93,8 @@ pub struct Notation {
     pub keys: Vec<crate::keys::KeyChange>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub clefs: Vec<crate::clefs::ClefChange>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub meters: Vec<crate::meters::MeterChange>,
 }
 
 impl Notation {
@@ -114,6 +116,7 @@ impl Notation {
             && self.parts.is_empty()
             && self.keys.is_empty()
             && self.clefs.is_empty()
+            && self.meters.is_empty()
     }
 }
 
@@ -174,6 +177,7 @@ pub fn validate(score: &Score) -> Result<(), String> {
     crate::repeats::validate(score)?;
     crate::keys::validate(score)?;
     crate::clefs::validate(score)?;
+    crate::meters::validate(score)?;
     crate::parts::validate_definitions(&score.notation.parts, score.parts.len())?;
     for part in &score.notation.parts {
         part.layout.validate_for_score(score.measure_count())?;
@@ -344,6 +348,10 @@ pub fn truncate_measures(score: &mut Score) -> Result<(), String> {
         .retain(|mark| mark.measure < count);
     score.notation.keys.retain(|change| change.measure < count);
     score.notation.clefs.retain(|change| change.measure < count);
+    score
+        .notation
+        .meters
+        .retain(|change| change.measure < count);
     score.validate()
 }
 

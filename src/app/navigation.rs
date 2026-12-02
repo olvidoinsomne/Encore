@@ -16,7 +16,8 @@ impl EncoreApp {
     pub(super) fn open_go_to(&mut self) {
         self.navigation.open = true;
         self.navigation.measure = self.cursor_measure + 1;
-        self.navigation.beat = 1.0 + self.cursor_tick as f32 / self.score.beat_ticks() as f32;
+        self.navigation.beat =
+            1.0 + self.cursor_tick as f32 / self.score.beat_ticks_at(self.cursor_measure) as f32;
     }
     pub(super) fn fit_view(&mut self, whole_page: bool) {
         let Some(page) = self.cached_pages.first() else {
@@ -105,12 +106,13 @@ impl EncoreApp {
             || measure > self.score.measure_count()
             || !beat.is_finite()
             || beat < 1.0
-            || beat >= f32::from(self.score.time_numerator) + 1.0
+            || beat >= f32::from(self.score.meter_at(measure - 1).0) + 1.0
         {
             return Err("Choose an existing measure and a beat inside it.".into());
         }
         self.cursor_measure = measure - 1;
-        self.cursor_tick = ((beat - 1.0) * self.score.beat_ticks() as f32).round() as u32;
+        self.cursor_tick =
+            ((beat - 1.0) * self.score.beat_ticks_at(measure - 1) as f32).round() as u32;
         self.selected = None;
         self.clear_region_selection();
         if self.chord_editor.active {
@@ -142,13 +144,21 @@ impl EncoreApp {
                     ui.label("Beat");
                     ui.add(
                         egui::DragValue::new(&mut self.navigation.beat)
-                            .range(1.0..=f32::from(self.score.time_numerator))
+                            .range(
+                                1.0..=f32::from(
+                                    self.score
+                                        .meter_at(self.navigation.measure.saturating_sub(1))
+                                        .0,
+                                ),
+                            )
                             .speed(0.25),
                     );
                 });
                 ui.small(format!(
-                    "Beats use the score's 1/{} note.",
-                    self.score.time_denominator
+                    "Beats use this measure's 1/{} note.",
+                    self.score
+                        .meter_at(self.navigation.measure.saturating_sub(1))
+                        .1
                 ));
                 apply = ui.button("Go").clicked()
                     || ctx.input(|input| input.key_pressed(egui::Key::Enter));

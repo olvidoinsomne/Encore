@@ -990,7 +990,7 @@ mod tests {
         assert_eq!(score.parts.len(), 16);
         assert_eq!(score.measure_count(), 36);
         assert_eq!(score.key_fifths, 1);
-        let seconds = score.measure_count() as f32 * score.measure_ticks() as f32 / PPQ as f32
+        let seconds = score.measure_count() as f32 * score.measure_ticks_at(0) as f32 / PPQ as f32
             * 60.0
             / f32::from(score.tempo);
         assert!((seconds - 80.0).abs() < 0.001);

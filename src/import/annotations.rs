@@ -534,12 +534,13 @@ impl Annotations {
         if !pending.is_empty() {
             warnings.add("Slurs without matching end notes were omitted.");
         }
-        let mt = score.measure_ticks();
+        let timing = crate::meters::Timing::new(score);
         let resolve = |at: &SourceAnchor| -> Result<Anchor, String> {
             let target = mapping
                 .get(&(at.staff, at.voice.clone()))
                 .ok_or("Annotation refers to an unknown source voice.")?;
-            Ok(target.anchor(at.measure + at.tick as usize / mt as usize, at.tick % mt))
+            let (measure, tick) = timing.normalize(at.measure, at.tick);
+            Ok(target.anchor(measure, tick))
         };
         self.styles.finish(score, mapping)?;
         for raw in self.lyrics {

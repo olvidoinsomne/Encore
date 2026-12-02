@@ -219,12 +219,11 @@ impl EncoreApp {
         }
         let Some(s) = self.selected else { return false };
         let old_anchor = encore::document::Anchor::from_selection(&self.score, s);
-        let bar_ticks = self.score.measure_ticks();
         let old_end = self
             .selected_entry()
-            .map(|n| s.measure as u32 * bar_ticks + n.start + n.ticks());
-        let cursor_at_end =
-            old_end == Some(self.cursor_measure as u32 * bar_ticks + self.cursor_tick);
+            .map(|n| self.score.measure_start(s.measure) + u64::from(n.start + n.ticks()));
+        let cursor_at_end = old_end
+            == Some(self.score.measure_start(self.cursor_measure) + u64::from(self.cursor_tick));
         let mut candidate = self.score.clone();
         let original_note = self.selected_entry().cloned();
         let Some(note) = candidate
@@ -240,12 +239,12 @@ impl EncoreApp {
         if now_rest {
             note.tied = false;
         }
-        let new_end = s.measure as u32 * bar_ticks + note.start + note.ticks();
+        let new_end = self.score.measure_start(s.measure) + u64::from(note.start + note.ticks());
         // Ordinary entry extends a score when the caret fills its last bar.
         // Resizing the entry just typed must preserve that continuation, too.
         // A cursor the user moved elsewhere must not cause a structural edit.
         if cursor_at_end
-            && new_end / bar_ticks >= candidate.measure_count() as u32
+            && new_end >= candidate.total_ticks()
             && candidate.measure_count() < encore::model::MAX_MEASURES
         {
             candidate.add_measures(1);
@@ -262,11 +261,10 @@ impl EncoreApp {
         }
         self.score = candidate;
         if cursor_at_end {
-            self.cursor_measure = (new_end / bar_ticks) as usize;
-            self.cursor_tick = new_end % bar_ticks;
+            (self.cursor_measure, self.cursor_tick) = self.score.locate(new_end);
             if self.cursor_measure >= self.score.measure_count() {
                 self.cursor_measure = self.score.measure_count() - 1;
-                self.cursor_tick = bar_ticks;
+                self.cursor_tick = self.score.measure_ticks_at(self.cursor_measure);
             }
         }
         self.status = "Entry updated".into();
@@ -421,7 +419,7 @@ impl EncoreApp {
             let end = n.start + n.ticks();
             self.cursor_tick = end;
             self.selected = None;
-            if end >= self.score.measure_ticks()
+            if end >= self.score.measure_ticks_at(self.cursor_measure)
                 && self.cursor_measure + 1 < self.score.measure_count()
             {
                 self.cursor_measure += 1;
@@ -550,7 +548,7 @@ impl EncoreApp {
                 }
             };
             let end = first.start + 3 * ticks;
-            if end > candidate.measure_ticks() {
+            if end > candidate.measure_ticks_at(selection.measure) {
                 self.status = "The triplet group would cross the barline.".into();
                 return;
             }
@@ -711,7 +709,7 @@ impl EncoreApp {
                             .map_or(pitch.octave, |written| written.octave);
                     }
                     self.cursor_tick = end;
-                    if end == self.score.measure_ticks()
+                    if end == self.score.measure_ticks_at(self.cursor_measure)
                         && self.cursor_measure + 1 < self.score.measure_count()
                     {
                         self.cursor_measure += 1;
@@ -1244,7 +1242,10 @@ mod tests {
         app.apply_entry_command(EntryCommand::Duration(Duration::Half, true));
         assert_eq!(app.score.measure_count(), encore::model::MAX_MEASURES);
         assert_eq!(app.cursor_measure, encore::model::MAX_MEASURES - 1);
-        assert_eq!(app.cursor_tick, app.score.measure_ticks());
+        assert_eq!(
+            app.cursor_tick,
+            app.score.measure_ticks_at(app.cursor_measure)
+        );
         app.score.validate().unwrap();
     }
 }

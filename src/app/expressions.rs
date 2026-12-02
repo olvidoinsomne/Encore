@@ -71,7 +71,9 @@ impl EncoreApp {
                 voice: 0,
                 part: self.active_part,
                 measure: self.cursor_measure,
-                tick: self.cursor_tick.min(self.score.measure_ticks() - 1),
+                tick: self
+                    .cursor_tick
+                    .min(self.score.measure_ticks_at(self.cursor_measure) - 1),
                 layer: self.active_layer,
             });
         anchor.voice = 0;
@@ -291,7 +293,12 @@ self.score.notation.tempo.remove(index);
             if ui
                 .add(
                     egui::DragValue::new(&mut beat)
-                        .range(1.0..=f64::from(self.score.measure_ticks()) / f64::from(PPQ) + 1.0)
+                        .range(
+                            1.0..=f64::from(
+                                self.score.measure_ticks_at(self.score.measure_count() - 1),
+                            ) / f64::from(PPQ)
+                                + 1.0,
+                        )
                         .speed(0.125)
                         .prefix("End beat "),
                 )

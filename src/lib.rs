@@ -16,6 +16,7 @@ pub mod keys;
 pub mod layout;
 pub mod lines;
 pub mod lyrics;
+pub mod meters;
 pub mod model;
 pub mod ornaments;
 pub mod parts;

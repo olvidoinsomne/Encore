@@ -328,22 +328,31 @@ fn unsupported_rhythms_never_round_or_drop_notes_silently() {
 }
 
 #[test]
-fn time_changes_and_microtones_are_rejected_with_explanations() {
+fn time_changes_are_retained_and_microtones_are_rejected() {
+    let change = crate::meters::MeterChange {
+        measure: 1,
+        numerator: 6,
+        denominator: 4,
+    };
+    let xml = MUSICXML.replace("<measure number=\"2\">", "<measure number=\"2\"><attributes><time><beats>6</beats><beat-type>4</beat-type></time></attributes>");
+    let imported = musicxml(&xml).unwrap();
+    assert_eq!(imported.score.notation.meters, [change]);
+    assert_eq!(imported.score.measure_ticks_at(1), 2880);
+    imported.score.validate().unwrap();
+    // Music written for 4/4 cannot fit a 3/4 bar; the error names the measure.
     let xml = MUSICXML.replace("<measure number=\"2\">", "<measure number=\"2\"><attributes><time><beats>3</beats><beat-type>4</beat-type></time></attributes>");
     assert!(
         musicxml(&xml)
             .unwrap_err()
-            .contains("changes time signature")
+            .contains("beyond the measure's time signature")
     );
-    let muse = MUSESCORE.replace(
+    let muse = MUSESCORE.replacen(
         "<Measure><voice><Rest>",
-        "<Measure><voice><TimeSig><sigN>3</sigN><sigD>4</sigD></TimeSig><Rest>",
+        "<Measure><voice><TimeSig><sigN>6</sigN><sigD>4</sigD></TimeSig><Rest>",
+        1,
     );
-    assert!(
-        musescore(&muse)
-            .unwrap_err()
-            .contains("changes time signature")
-    );
+    let imported = musescore(&muse).unwrap();
+    assert_eq!(imported.score.notation.meters, [change]);
     let xml = MUSICXML.replace("<alter>1</alter>", "<alter>0.5</alter>");
     assert!(musicxml(&xml).unwrap_err().contains("Microtonal"));
 }
@@ -896,4 +905,26 @@ fn musescore_clef_changes_are_retained() {
     );
     assert!(!imported.warnings.iter().any(|w| w.contains("clef")));
     imported.score.validate().unwrap();
+}
+
+#[test]
+fn meter_changes_round_trip_through_musicxml_and_midi_and_set_playback_length() {
+    let mut score = Score::demo();
+    crate::meters::set(&mut score, 4, 6, 4).unwrap();
+    crate::meters::set(&mut score, 6, 4, 4).unwrap();
+    assert_eq!(score.total_ticks(), 1920 * 6 + 2880 * 2);
+    let xml = crate::export::musicxml(&score);
+    assert!(xml.contains(
+        "<attributes><time><beats>6</beats><beat-type>4</beat-type></time></attributes>"
+    ));
+    let imported = musicxml(&xml).unwrap();
+    assert_eq!(imported.score.notation.meters, score.notation.meters);
+    let bytes = crate::export::midi(&score).unwrap();
+    let imported = midi::parse(&bytes).unwrap();
+    assert_eq!(imported.score.notation.meters, score.notation.meters);
+    assert_eq!(imported.score.measure_count(), score.measure_count());
+    // Playback runs the longer bars: 6 × 4 + 2 × 6 quarters at 108 BPM.
+    let seconds = crate::synth::duration_seconds(&score);
+    let expected = (6.0 * 4.0 + 2.0 * 6.0) * 60.0 / f32::from(score.tempo);
+    assert!((seconds - expected).abs() < 0.01, "{seconds} vs {expected}");
 }

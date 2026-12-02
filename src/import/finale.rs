@@ -578,12 +578,12 @@ fn parse_enigma(xml: &str, metadata: Option<&[u8]>) -> Result<ImportResult, Stri
                     // meter; its displayed duration is not the elapsed bar length.
                     if !is_note && dura == 4096 && current == first as u32 && current == last as u32
                     {
-                        ticks = score.measure_ticks();
+                        ticks = score.measure_ticks_at(0);
                     }
                     let end_position = position
                         .checked_add(ticks)
                         .ok_or("Invalid Finale measure duration.")?;
-                    if end_position > score.measure_ticks() {
+                    if end_position > score.measure_ticks_at(0) {
                         return Err(format!(
                             "{} measure {} extends past its bar line; pickups or irregular Finale measure timing cannot be imported yet.",
                             part.name,

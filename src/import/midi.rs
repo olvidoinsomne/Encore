@@ -501,6 +501,7 @@ pub(super) fn parse_with_quantization(
     let mut tempo_seen = None;
     let mut tempo_changes = BTreeMap::new();
     let mut meter_seen = None;
+    let mut meter_events = BTreeMap::<u64, (u8, u8)>::new();
     let mut key_seen = None;
     let mut key_changes = BTreeMap::<u64, i8>::new();
     for event in events {
@@ -533,8 +534,12 @@ pub(super) fn parse_with_quantization(
                     score.time_numerator = numerator;
                     score.time_denominator = denominator;
                     meter_seen = Some((numerator, denominator));
-                } else if meter_seen != Some((numerator, denominator)) {
-                    warnings.add("MIDI meter changes are not retained; the initial meter defines the imported barlines.");
+                } else if event.tick == 0 {
+                    if meter_seen != Some((numerator, denominator)) {
+                        warnings.add("MIDI tracks disagree on the opening meter; the first time signature is used.");
+                    }
+                } else {
+                    meter_events.insert(event.tick, (numerator, denominator));
                 }
             }
             Kind::Key(fifths, mode) => {
@@ -660,7 +665,36 @@ pub(super) fn parse_with_quantization(
     if let Some(options) = &quantization {
         warnings.add(options.warning(notes.len(), division));
     }
-    let bar_ticks = score.measure_ticks();
+    // A MIDI time signature starts a bar. One between barlines starts at the
+    // next barline of the meter already in force.
+    let mut bar_start = 0u64;
+    let mut bar_index = 0usize;
+    let mut current = (score.time_numerator, score.time_denominator);
+    for (source_tick, meter) in meter_events {
+        let tick = (source_tick * u64::from(PPQ)).div_ceil(u64::from(division));
+        let length = u64::from(crate::meters::ticks(current.0, current.1));
+        let elapsed = tick.saturating_sub(bar_start);
+        if !elapsed.is_multiple_of(length) {
+            warnings.add("A MIDI time signature between barlines starts at the next barline.");
+        }
+        let bars = elapsed.div_ceil(length) as usize;
+        bar_index += bars;
+        bar_start += bars as u64 * length;
+        if bar_index == 0 || bar_index >= MAX_MEASURES {
+            continue;
+        }
+        score
+            .notation
+            .meters
+            .retain(|change| change.measure != bar_index);
+        score.notation.meters.push(crate::meters::MeterChange {
+            measure: bar_index,
+            numerator: meter.0,
+            denominator: meter.1,
+        });
+        current = meter;
+    }
+    crate::meters::normalize(&mut score);
     // Track tails need not lie on the note grid, but their silence is retained.
     let end_numerator = last_tick * u64::from(PPQ);
     let end = end_numerator.div_ceil(u64::from(division)).max(
@@ -670,7 +704,14 @@ pub(super) fn parse_with_quantization(
             .max()
             .unwrap_or(0),
     );
-    let measures = end.div_ceil(u64::from(bar_ticks)).max(1) as usize;
+    let measures = {
+        let (measure, offset) = score.locate(end);
+        (measure + usize::from(offset > 0)).max(1)
+    };
+    score
+        .notation
+        .meters
+        .retain(|change| change.measure < measures);
     if measures > MAX_MEASURES {
         return Err(format!(
             "MIDI needs {measures} measures; Encore supports at most {MAX_MEASURES}."
@@ -781,8 +822,8 @@ pub(super) fn parse_with_quantization(
             for chord in lane {
                 let mut position = chord.start;
                 while position < chord.end {
-                    let bar = (position / bar_ticks) as usize;
-                    let start = position % bar_ticks;
+                    let (bar, start) = score.locate(u64::from(position));
+                    let bar_ticks = score.measure_ticks_at(bar);
                     let size = (chord.end - position).min(bar_ticks - start);
                     let mut pieces = rhythmic_notes(
                         start,
@@ -800,10 +841,11 @@ pub(super) fn parse_with_quantization(
                     position += size;
                 }
             }
-            for measure in &mut part.measures {
+            for (measure_index, measure) in part.measures.iter_mut().enumerate() {
                 if measure.notes.is_empty() {
                     continue;
                 }
+                let bar_ticks = score.measure_ticks_at(measure_index);
                 let mut filled = Vec::new();
                 let mut position = 0;
                 for note in std::mem::take(&mut measure.notes) {
@@ -846,14 +888,15 @@ pub(super) fn parse_with_quantization(
         }
     }
     for (tick, bpm) in tempo_changes {
-        if ((tick / bar_ticks) as usize) < measures {
+        let (measure, offset) = score.locate(u64::from(tick));
+        if measure < measures {
             score
                 .notation
                 .tempo
                 .push(crate::expressions::TempoChange::new(
                     crate::expressions::TimePoint {
-                        measure: (tick / bar_ticks) as usize,
-                        tick: tick % bar_ticks,
+                        measure,
+                        tick: offset,
                     },
                     bpm,
                 ));
@@ -863,8 +906,9 @@ pub(super) fn parse_with_quantization(
         // Key signatures belong at barlines. A change elsewhere starts at the
         // next barline; sounding pitches are unaffected either way.
         let tick = (source_tick * u64::from(PPQ)).div_ceil(u64::from(division));
-        let measure = tick.div_ceil(u64::from(bar_ticks)) as usize;
-        if !tick.is_multiple_of(u64::from(bar_ticks)) {
+        let (bar, offset) = score.locate(tick);
+        let measure = bar + usize::from(offset > 0);
+        if offset > 0 {
             warnings.add("A MIDI key change between barlines starts at the next barline.");
         }
         if measure > 0 && measure < measures {
@@ -1392,7 +1436,7 @@ mod tests {
             (120, 4, 0)
         );
         for loss in [
-            "meter changes",
+            "time signature between barlines",
             "key change between barlines",
             "sustain",
             "pitch bend",

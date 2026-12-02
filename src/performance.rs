@@ -218,7 +218,7 @@ struct Event {
     pulse: bool,
 }
 fn source(score: &Score, a: Anchor) -> u64 {
-    a.measure as u64 * u64::from(score.measure_ticks()) + u64::from(a.tick)
+    score.measure_start(a.measure) + u64::from(a.tick)
 }
 fn adjacent(a: &Event, b: &Event, score: &Score) -> bool {
     !a.grace
@@ -241,7 +241,8 @@ fn events(
     tremolos: &crate::tremolos::Index<'_>,
     budget: usize,
 ) -> Result<Vec<Event>, String> {
-    let mut main: Vec<_> = crate::repeats::events(&score.parts[part], score.measure_ticks(), order)
+    let timing = crate::meters::Timing::new(score);
+    let mut main: Vec<_> = crate::repeats::events(&score.parts[part], &timing, order)
         .into_iter()
         .filter(|e| e.note.lane() == layer)
         .map(|e| Event {
@@ -414,7 +415,8 @@ fn tremolo_events(
 /// Contiguous written runs reset all line/technique state at repeat and D.C./D.S.
 /// jumps. Intersections clip sustained pedals and hairpins at those boundaries.
 fn runs(score: &Score, order: &[usize]) -> Vec<(f64, f64, f64)> {
-    let width = f64::from(score.measure_ticks());
+    let timing = crate::meters::Timing::new(score);
+    let performed = timing.performed_starts(order);
     let mut out = Vec::new();
     let mut first = 0;
     while first < order.len() {
@@ -423,9 +425,9 @@ fn runs(score: &Score, order: &[usize]) -> Vec<(f64, f64, f64)> {
             end += 1;
         }
         out.push((
-            first as f64 * width,
-            order[first] as f64 * width,
-            (order[end - 1] + 1) as f64 * width,
+            performed[first] as f64,
+            timing.start(order[first]) as f64,
+            timing.start(order[end - 1] + 1) as f64,
         ));
         first = end;
     }
@@ -444,13 +446,13 @@ fn intervals(score: &Score, order: &[usize], start: Anchor, end: Anchor) -> Vec<
         .collect()
 }
 fn to_anchor(score: &Score, part: usize, layer: u8, source_tick: u64) -> Anchor {
-    let width = u64::from(score.measure_ticks());
+    let (measure, tick) = score.locate(source_tick);
     Anchor {
         part,
         voice: layer / 4,
         layer: layer % 4,
-        measure: (source_tick / width) as usize,
-        tick: (source_tick % width) as u32,
+        measure,
+        tick,
     }
 }
 #[derive(Clone)]
@@ -573,7 +575,8 @@ impl Timeline {
         score.validate()?;
         let order = crate::repeats::playback_order(score)?;
         let tempo = TempoMap::new(score)?;
-        let ticks = order.len() as f64 * f64::from(score.measure_ticks());
+        let performed_starts = crate::meters::performed_starts(score, &order);
+        let ticks = *performed_starts.last().unwrap_or(&0) as f64;
         let expressions = ExpressionMap::new(score);
         let styles = crate::entry_style::Index::new(score);
         let tremolos = crate::tremolos::Index::new(score);
@@ -1041,26 +1044,20 @@ impl Timeline {
                             .filter(move |n| {
                                 n.lane() == layer && n.velocity > 0 && !n.pitches.is_empty()
                             })
-                            .map(move |n| {
-                                (
-                                    m as u64 * u64::from(score.measure_ticks())
-                                        + u64::from(n.start),
-                                    n,
-                                )
-                            })
+                            .map(move |n| (score.measure_start(m) + u64::from(n.start), n))
                     })
                     .collect();
                 contexts.sort_by_key(|(at, _)| *at);
                 let mut previous = None;
                 for (bar, &source_bar) in order.iter().enumerate() {
-                    let start = bar as f64 * f64::from(score.measure_ticks());
-                    let source_start = source_bar as u64 * u64::from(score.measure_ticks());
+                    let start = performed_starts[bar] as f64;
+                    let source_start = score.measure_start(source_bar);
                     let step = ((f64::from(crate::model::PPQ) * f64::from(score.tempo) / 60.0
                         * 0.02)
                         .round() as usize)
                         .clamp(4, 30);
                     let mut positions: Vec<u32> = vec![0];
-                    let source_end = source_start + u64::from(score.measure_ticks());
+                    let source_end = source_start + u64::from(score.measure_ticks_at(source_bar));
                     let first = hairpins.partition_point(|h| source(score, h.end) <= source_start);
                     let last = hairpins.partition_point(|h| source(score, h.start) < source_end);
                     for h in &hairpins[first..last] {
@@ -1085,7 +1082,7 @@ impl Timeline {
                             .map(|n| n.start),
                     );
                     if bar + 1 == order.len() {
-                        positions.push(score.measure_ticks());
+                        positions.push(score.measure_ticks_at(source_bar));
                     }
                     if let Some(marks) = mark_positions.get(&source_bar) {
                         positions.extend(marks);
@@ -1152,10 +1149,10 @@ impl Timeline {
                 continue;
             }
             let a = to_anchor(score, part, 0, start);
-            let b = if end == score.measure_count() as u64 * u64::from(score.measure_ticks()) {
+            let b = if end == score.total_ticks() {
                 Anchor {
                     measure: score.measure_count() - 1,
-                    tick: score.measure_ticks(),
+                    tick: score.measure_ticks_at(score.measure_count() - 1),
                     ..a
                 }
             } else {

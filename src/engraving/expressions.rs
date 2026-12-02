@@ -207,7 +207,7 @@ pub(super) fn draw(page: &mut Page, score: &Score) {
                 score,
                 TimePoint {
                     measure: last.measure,
-                    tick: score.measure_ticks(),
+                    tick: score.measure_ticks_at(last.measure),
                 },
             )
             .min(crate::expressions::tick(score, line.end.into()));

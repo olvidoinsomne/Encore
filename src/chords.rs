@@ -476,7 +476,7 @@ pub fn validate(score: &Score) -> Result<(), String> {
         symbol.validate()?;
         if symbol.anchor.part >= score.parts.len()
             || symbol.anchor.measure >= score.measure_count()
-            || symbol.anchor.tick >= score.measure_ticks()
+            || symbol.anchor.tick >= score.measure_ticks_at(symbol.anchor.measure)
         {
             return Err("A chord symbol is outside its source staff or measure.".into());
         }
@@ -507,9 +507,13 @@ pub fn reindex_parts(score: &mut Score, part: usize) {
 pub fn prune(score: &mut Score) {
     let parts = score.parts.len();
     let measures = score.measure_count();
-    let ticks = score.measure_ticks();
+    let lengths = (0..measures)
+        .map(|measure| score.measure_ticks_at(measure))
+        .collect::<Vec<_>>();
     score.notation.chords.retain(|symbol| {
-        symbol.anchor.part < parts && symbol.anchor.measure < measures && symbol.anchor.tick < ticks
+        symbol.anchor.part < parts
+            && symbol.anchor.measure < measures
+            && symbol.anchor.tick < lengths[symbol.anchor.measure]
     });
 }
 pub fn transpose_symbol(symbol: &mut ChordSymbol, interval: Transposition) -> Result<(), String> {
@@ -552,7 +556,7 @@ pub fn playback_notes(score: &Score) -> Vec<(usize, u64, u64, Vec<u8>)> {
         .collect()
 }
 pub fn playback_events(score: &Score) -> Vec<(usize, u8, u64, u64, Vec<u8>)> {
-    let ticks = u64::from(score.measure_ticks());
+    let start_of = |measure: usize| score.measure_start(measure);
     let mut by_staff: BTreeMap<(usize, u8), Vec<&ChordSymbol>> = BTreeMap::new();
     for symbol in &score.notation.chords {
         if symbol.play {
@@ -566,13 +570,14 @@ pub fn playback_events(score: &Score) -> Vec<(usize, u8, u64, u64, Vec<u8>)> {
     for ((staff, slot), mut symbols) in by_staff {
         symbols.sort_by_key(|s| (s.anchor.measure, s.anchor.tick));
         for (index, symbol) in symbols.iter().enumerate() {
-            let start = symbol.anchor.measure as u64 * ticks + u64::from(symbol.anchor.tick);
+            let start = start_of(symbol.anchor.measure) + u64::from(symbol.anchor.tick);
+            let bar_end = start_of(symbol.anchor.measure + 1);
             let end = symbols
                 .get(index + 1)
-                .map_or((symbol.anchor.measure as u64 + 1) * ticks, |next| {
-                    next.anchor.measure as u64 * ticks + u64::from(next.anchor.tick)
+                .map_or(bar_end, |next| {
+                    start_of(next.anchor.measure) + u64::from(next.anchor.tick)
                 })
-                .min((symbol.anchor.measure as u64 + 1) * ticks);
+                .min(bar_end);
             let Some(root) = symbol.chord.root else {
                 continue;
             };
