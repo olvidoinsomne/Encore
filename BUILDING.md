@@ -3,7 +3,8 @@
 Encore uses Rust's native desktop libraries: eframe/winit for the window,
 rodio/CPAL for audio, rfd for file dialogs, and the Rust OxiSynth SoundFont
 renderer. The source is intended for Linux, Windows and macOS. **The current
-release is verified on Linux; Windows and macOS builds need native validation.**
+release is verified on Linux and on macOS (Apple silicon); the Windows build
+needs native validation.**
 The packaging scripts and optional CI jobs make that validation repeatable.
 
 Use Rust **1.90 or newer** for the documented CI toolchain (the crate's minimum
@@ -66,9 +67,12 @@ sh scripts/package-macos.sh
 ```
 
 The ZIP in `dist/` contains **Encore.app**, with the sampled bank and notices
-under `Contents/Resources`. This is an **unsigned, unnotarized** development app;
-public distribution should add an application icon, Developer ID signing and
-notarization. File associations and Finder's document-open event handling are
+under `Contents/Resources`. The script seals the bundle with an **ad-hoc**
+signature so `codesign --verify` passes, but the app is not Developer ID signed
+or notarized: Gatekeeper rejects it when downloaded, and public distribution
+still needs Developer ID signing and notarization. The bundle icon comes from
+`assets/macos/Encore.icns`; regenerate it from `assets/encore.svg` with
+`sh scripts/make-macos-icon.sh`. File associations and Finder's document-open event handling are
 also separate integration work; use Encore's File → Open dialog for now. The
 bundle declares macOS 11 or later. That declaration does not replace testing on
 the supported OS versions.

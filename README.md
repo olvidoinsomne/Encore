@@ -16,7 +16,7 @@ The launcher uses the compiled release when available and otherwise builds it. R
 cargo run --release --locked
 ```
 
-The native application supports Linux, Windows and macOS through eframe and rodio. This release has been built and tested on Linux. Native Windows/macOS packaging and CI jobs are prepared; those builds still need validation on their respective hosts. See [BUILDING.md](BUILDING.md). Linux builds require the ALSA development library, pkg-config, a C toolchain and the usual X11/Wayland graphics development libraries. File dialogs use the desktop portal on Linux.
+The native application supports Linux, Windows and macOS through eframe and rodio. This release has been built and tested on Linux and on macOS (Apple silicon). Native Windows packaging and CI jobs are prepared; that build still needs validation on a Windows host. See [BUILDING.md](BUILDING.md). Linux builds require the ALSA development library, pkg-config, a C toolchain and the usual X11/Wayland graphics development libraries. File dialogs use the desktop portal on Linux.
 
 ## Compose
 

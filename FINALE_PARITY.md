@@ -198,8 +198,9 @@ and [Finale libraries](https://usermanuals.finalemusic.com/FinaleWin/Content/Fin
 | MIDI interchange | Partial | Type-1 output plus exact or explicitly grid-quantized MIDI import. Adaptive transcription, captured controllers and performance editing remain open. |
 | Batch conversion and file migration | Partial | Single-file CLI commands and demos; needs folders, reproducible reports and mixed-score error handling. |
 | Native Linux | Complete | Built/tested on development Linux; portable package verified. |
-| Native Windows and macOS | Unverified | Build/package/CI recipes exist; platform host, audio, dialogs, shortcuts and packaging tests still required. |
-| Installation and OS integration | Partial | Portable Linux/Windows and unsigned macOS packaging; no signed installers, notarization or tested document associations. |
+| Native macOS | Partial | Verified on Apple silicon, macOS 27: tests, packaged app, sampled audio, native file dialogs and core shortcuts. CI also builds and packages on macOS (`pm:rust:macos`). Intel Macs, older supported macOS versions and cross-platform output comparison remain open. |
+| Native Windows | Unverified | Build/package/CI recipes exist; platform host, audio, dialogs, shortcuts and packaging tests still required. |
+| Installation and OS integration | Partial | Portable Linux/Windows packages and an ad-hoc signed macOS app with its own icon; no Developer ID signing, notarization, installers or tested document associations. |
 | Keyboard and screen-reader accessibility | Partial | Expanded entry profiles exist. Canvas notation lacks a validated semantic accessibility tree and full keyboard editing. |
 | Light/dark appearance | Complete | Remembered switch; monochromatic dark chrome and preview highlights are the default. Paper/export appearance remains suitable for printing. |
 | Localization, alternate layouts and high DPI | Unverified | No locale catalog or comprehensive native tests. English, US shortcut assumptions require review. |
@@ -607,3 +608,32 @@ empty-staff hiding, multimeasure rests, semantic multi-staff XML export and full
 Finale shortcut/production parity remain open. Very large tremolo-heavy scores
 also need broader profiling of annotation display-index reuse. See
 [STAFF_GROUPS.md](STAFF_GROUPS.md) and [TREMOLOS.md](TREMOLOS.md).
+
+### macOS qualification (Apple silicon)
+
+Encore was first qualified on a native Mac: Apple silicon (arm64), macOS 27.0.1,
+Rust 1.99.1. Formatting, all-target Clippy with warnings denied and all **425
+library and 157 editor/CLI tests** pass. Editor integration tests now press the
+macOS bindings (Command, Command+Shift+Z redo, Command+Option layer selection)
+instead of the Windows/Linux keys.
+
+The optimized build packages into an `.app` that now runs as **Encore** (the
+application menu previously read "encore"), carries an icon generated from the
+Encore logo, and is sealed with an ad-hoc signature that passes
+`codesign --verify --strict`. From the unpacked bundle, launched outside the
+repository, the CLI finds the bundled SoundFont under `Contents/Resources`,
+exports both demos in every format and renders sampled WAV; `--audio-check`
+plays through Core Audio.
+
+In the running app, the editor renders correctly on a Retina display.
+Command+N, A–G entry, duration keys, Command+Z, Command+Shift+Z, Command+Y
+(undo/redo list), Command+Option+2 (Layer 2) and Space playback behave as
+[SHORTCUTS.md](SHORTCUTS.md) documents, and Command+O opens the native macOS
+Open panel. Menus show macOS key labels.
+
+Open: an Intel or universal build, older supported macOS versions, Developer ID
+signing and notarization, Finder document-open events and
+a byte comparison of exports against a Linux build. The committed `examples/`
+outputs date from 0.5 and no longer match current output on any platform, so
+they cannot serve as that reference. The editor exposes no accessibility tree to
+VoiceOver (eframe's AccessKit support is not enabled).

@@ -1,11 +1,13 @@
 # Platforms and score compatibility
 
 Encore 0.13 targets Linux, macOS and Windows. Linux builds and packaging are
-verified on the development machine. Native macOS and Windows validation is
-still required; their build commands, packaging scripts and manual GitLab CI
-jobs are in [BUILDING.md](BUILDING.md). A Rust target alone does not supply the
-Apple SDK or the Windows MSVC toolchain. The macOS package is an unsigned `.app`;
-Windows packaging produces a portable ZIP.
+verified on the development machine. macOS is verified on Apple silicon
+(macOS 27): the full test suite, the packaged app, sampled audio, native file
+dialogs and the macOS keyboard shortcuts. Native Windows validation is still
+required; build commands, packaging scripts and manual GitLab CI jobs are in
+[BUILDING.md](BUILDING.md). A Rust target alone does not supply the Apple SDK
+or the Windows MSVC toolchain. The macOS package is an ad-hoc signed,
+unnotarized `.app`; Windows packaging produces a portable ZIP.
 
 ## Opening scores
 

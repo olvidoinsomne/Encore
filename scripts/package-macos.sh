@@ -21,9 +21,12 @@ encore_stage=$(mktemp -d "$encore_output/.encore-package.XXXXXX")
 trap 'rm -rf "$encore_stage"' EXIT HUP INT TERM
 encore_bundle="$encore_stage/Encore.app"
 mkdir -p "$encore_bundle/Contents/MacOS" "$encore_bundle/Contents/Resources"
-cp "$encore_binary" "$encore_bundle/Contents/MacOS/encore"
-chmod +x "$encore_bundle/Contents/MacOS/encore"
+# macOS names the application menu and its About/Hide/Quit items after the
+# executable, so the bundle uses the capitalized product name.
+cp "$encore_binary" "$encore_bundle/Contents/MacOS/Encore"
+chmod +x "$encore_bundle/Contents/MacOS/Encore"
 cp -R "$encore_root/assets" "$encore_bundle/Contents/Resources/"
+cp "$encore_root/assets/macos/Encore.icns" "$encore_bundle/Contents/Resources/Encore.icns"
 encore_copy_source "$encore_bundle/Contents/Resources/source"
 # The source can be rebuilt in place with the same assets used by the app.
 ln -s ../assets "$encore_bundle/Contents/Resources/source/assets"
@@ -31,7 +34,8 @@ cat > "$encore_bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleExecutable</key><string>encore</string>
+  <key>CFBundleExecutable</key><string>Encore</string>
+  <key>CFBundleIconFile</key><string>Encore</string>
   <key>CFBundleIdentifier</key><string>org.encore-score.Encore</string>
   <key>CFBundleName</key><string>Encore</string>
   <key>CFBundleDisplayName</key><string>Encore</string>
@@ -43,5 +47,10 @@ cat > "$encore_bundle/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint "$encore_bundle/Contents/Info.plist"
+# Seal the whole bundle with an ad-hoc signature. The linker signs only the
+# executable on Apple silicon, which leaves the bundle's resources unsealed and
+# fails verification. This is not Developer ID signing or notarization.
+codesign --force --sign - --timestamp=none "$encore_bundle"
+codesign --verify --strict --verbose=1 "$encore_bundle"
 ditto -c -k --sequesterRsrc --keepParent "$encore_bundle" "$encore_output/$encore_name.zip"
 echo "$encore_output/$encore_name.zip"

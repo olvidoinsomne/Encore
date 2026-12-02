@@ -185,7 +185,7 @@ fn bank_candidates(cwd: Option<&Path>, exe: Option<&Path>, manifest: &Path) -> V
         // Also reaches the project directory from target/release/encore, while
         // supporting a portable binary beside its own assets directory.
         if let Some(directory) = exe.parent() {
-            // Standard macOS application layout: Contents/MacOS/encore with
+            // Standard macOS application layout: Contents/MacOS/Encore with
             // the bank under Contents/Resources/assets.
             if directory.file_name().is_some_and(|name| name == "MacOS")
                 && let Some(contents) = directory.parent()
@@ -286,7 +286,7 @@ mod tests {
         assert!(portable.contains(&Path::new("/source").join(BUNDLED_BANK_RELATIVE)));
         let mac = bank_candidates(
             None,
-            Some(Path::new("/Applications/Encore.app/Contents/MacOS/encore")),
+            Some(Path::new("/Applications/Encore.app/Contents/MacOS/Encore")),
             Path::new("/source"),
         );
         assert_eq!(
