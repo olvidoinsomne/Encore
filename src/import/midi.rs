@@ -502,6 +502,7 @@ pub(super) fn parse_with_quantization(
     let mut tempo_changes = BTreeMap::new();
     let mut meter_seen = None;
     let mut key_seen = None;
+    let mut key_changes = BTreeMap::<u64, i8>::new();
     for event in events {
         match event.kind {
             Kind::Tempo(micros) => {
@@ -543,8 +544,15 @@ pub(super) fn parse_with_quantization(
                     if mode == 1 {
                         warnings.add("MIDI minor-key mode is not stored separately; its key signature and sounding pitches are preserved.");
                     }
-                } else if key_seen != Some((fifths, mode)) {
-                    warnings.add("MIDI key-signature changes are not retained; all sounding pitches are preserved.");
+                } else if event.tick == 0 {
+                    if key_seen.is_some_and(|(seen, _)| seen != fifths) {
+                        warnings.add("MIDI tracks disagree on the opening key; the first key signature is used and all sounding pitches are preserved.");
+                    }
+                } else if key_changes
+                    .insert(event.tick, fifths)
+                    .is_some_and(|prior| prior != fifths)
+                {
+                    warnings.add("MIDI tracks disagree on a key change; the last key signature at that time is used.");
                 }
             }
             Kind::Program {
@@ -851,6 +859,26 @@ pub(super) fn parse_with_quantization(
                 ));
         }
     }
+    for (source_tick, fifths) in key_changes {
+        // Key signatures belong at barlines. A change elsewhere starts at the
+        // next barline; sounding pitches are unaffected either way.
+        let tick = (source_tick * u64::from(PPQ)).div_ceil(u64::from(division));
+        let measure = tick.div_ceil(u64::from(bar_ticks)) as usize;
+        if !tick.is_multiple_of(u64::from(bar_ticks)) {
+            warnings.add("A MIDI key change between barlines starts at the next barline.");
+        }
+        if measure > 0 && measure < measures {
+            score
+                .notation
+                .keys
+                .retain(|change| change.measure != measure);
+            score
+                .notation
+                .keys
+                .push(crate::keys::KeyChange { measure, fifths });
+        }
+    }
+    crate::keys::normalize(&mut score);
     finish_parts(score, parts, warnings)
 }
 
@@ -1307,6 +1335,37 @@ mod tests {
     }
 
     #[test]
+    fn key_changes_at_barlines_are_retained() {
+        let events = track(
+            &[
+                (0, vec![0xff, 0x58, 4, 4, 2, 24, 8]),
+                (0, vec![0xff, 0x59, 2, 1, 0]),
+                (0, vec![0x90, 60, 80]),
+                (1920, vec![0x80, 60, 0]),
+                (1920, vec![0xff, 0x59, 2, 0xfd, 0]),
+                (1920, vec![0x90, 63, 80]),
+                (3840, vec![0x80, 63, 0]),
+                (3840, vec![0xff, 0x59, 2, 0xfd, 0]),
+                (3840, vec![0x90, 62, 80]),
+                (5760, vec![0x80, 62, 0]),
+            ],
+            5760,
+        );
+        let result = parse(&smf(0, 480, &[events])).unwrap();
+        assert_eq!(result.score.key_fifths, 1);
+        assert_eq!(
+            result.score.notation.keys,
+            [crate::keys::KeyChange {
+                measure: 1,
+                fifths: -3
+            }],
+            "a restated key is not a change"
+        );
+        assert!(!result.warnings.iter().any(|w| w.contains("key")));
+        result.score.validate().unwrap();
+    }
+
+    #[test]
     fn later_global_changes_and_unretained_performance_controls_are_reported() {
         let events = track(
             &[
@@ -1334,7 +1393,7 @@ mod tests {
         );
         for loss in [
             "meter changes",
-            "key-signature changes",
+            "key change between barlines",
             "sustain",
             "pitch bend",
         ] {

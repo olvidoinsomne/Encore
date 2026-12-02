@@ -89,6 +89,8 @@ pub struct Notation {
     pub navigation: Vec<crate::repeats::NavigationMark>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<crate::parts::LinkedPart>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<crate::keys::KeyChange>,
 }
 
 impl Notation {
@@ -108,6 +110,7 @@ impl Notation {
             && self.repeats.is_empty()
             && self.navigation.is_empty()
             && self.parts.is_empty()
+            && self.keys.is_empty()
     }
 }
 
@@ -166,6 +169,7 @@ pub fn validate(score: &Score) -> Result<(), String> {
     crate::lyrics::validate(score)?;
     crate::slurs::validate(score)?;
     crate::repeats::validate(score)?;
+    crate::keys::validate(score)?;
     crate::parts::validate_definitions(&score.notation.parts, score.parts.len())?;
     for part in &score.notation.parts {
         part.layout.validate_for_score(score.measure_count())?;
@@ -333,6 +337,7 @@ pub fn truncate_measures(score: &mut Score) -> Result<(), String> {
         .notation
         .navigation
         .retain(|mark| mark.measure < count);
+    score.notation.keys.retain(|change| change.measure < count);
     score.validate()
 }
 

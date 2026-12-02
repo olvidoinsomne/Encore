@@ -3001,3 +3001,66 @@ fn advanced_slur_controls_scroll_inside_small_windows_and_reset_keeps_style() {
         encore::slurs::SlurStyle::Dotted
     );
 }
+
+#[test]
+fn key_change_dialog_applies_at_the_selected_measure_and_is_undoable() {
+    let ctx = egui::Context::default();
+    configure_context(&ctx);
+    let mut source = Score::blank();
+    source.parts[0].measures[2]
+        .notes
+        .push(event(0, Duration::Quarter, &[60]));
+    let mut app = controller(source.clone());
+    app.selected = Some(Selection {
+        part: 0,
+        measure: 2,
+        note: 0,
+    });
+    app.open_keys();
+    assert!(app.keys_editor.open);
+    let plain = egui::Modifiers::NONE;
+    let mut frame = 0;
+    let mut press = |app: &mut EncoreApp, label: &str| {
+        let mut target = None;
+        for _ in 0..3 {
+            let output = ctx.run(raw_input(frame, vec![], plain), |ctx| app.ui(ctx));
+            target = visible_text_rect(&output, label);
+            frame += 1;
+        }
+        let position = target
+            .unwrap_or_else(|| panic!("{label} must be visible"))
+            .center();
+        for pressed in [true, false] {
+            let _ = ctx.run(
+                raw_input(
+                    frame,
+                    vec![
+                        egui::Event::PointerMoved(position),
+                        egui::Event::PointerButton {
+                            pos: position,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: plain,
+                        },
+                    ],
+                    plain,
+                ),
+                |ctx| app.ui(ctx),
+            );
+            frame += 1;
+        }
+    };
+    // The dialog opens on the selected bar in its current key; choose B♭ major.
+    app.keys_editor_set_fifths_for_test(-2);
+    press(&mut app, "Apply");
+    assert_eq!(encore::keys::key_at(&app.score, 1), 0);
+    assert_eq!(encore::keys::key_at(&app.score, 2), -2);
+    assert_eq!(app.score.parts, source.parts, "notes keep their pitches");
+    assert_eq!(app.undo.len(), 1);
+    press(&mut app, "Remove change");
+    assert!(app.score.notation.keys.is_empty());
+    app.undo();
+    assert_eq!(encore::keys::key_at(&app.score, 2), -2);
+    app.undo();
+    assert_eq!(app.score, source);
+}

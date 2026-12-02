@@ -155,6 +155,7 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
     let mut tremolo_sets = Vec::new();
     let mut initial_meter = None;
     let mut initial_key = None;
+    let mut key_changes = BTreeMap::<usize, i8>::new();
     let mut initial_tempo = None;
     let mut seen_parts = Vec::new();
     let mut group_staves = BTreeMap::new();
@@ -355,13 +356,21 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
                             }
                             let shift = transpose.get(&staff).copied().unwrap_or(default_transpose);
                             let concert = concert_key(fifths, shift);
-                            if let Some(first) = initial_key {
+                            if measure_index == 0 {
+                                if let Some(first) = initial_key {
+                                    if first != concert {
+                                        warnings.add("Staves with different opening keys use the first concert key signature; every note retains its explicit sounding pitch.");
+                                    }
+                                } else {
+                                    initial_key = Some(concert);
+                                    score.key_fifths = concert;
+                                }
+                            } else if let Some(&first) = key_changes.get(&measure_index) {
                                 if first != concert {
-                                    warnings.add("Key signature changes or different staff keys use the first concert key signature; every note retains its explicit sounding pitch.");
+                                    warnings.add("Staves with different key changes use the first concert key signature at each change; every note retains its explicit sounding pitch.");
                                 }
                             } else {
-                                initial_key = Some(concert);
-                                score.key_fifths = concert;
+                                key_changes.insert(measure_index, concert);
                             }
                         }
                         for details in item.children().filter(|n| n.has_tag_name("staff-details")) {
@@ -975,6 +984,13 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
     for (tremolos, mapping) in tremolo_sets {
         tremolos.finish(&mut score, &mapping)?;
     }
+    let count = score.measure_count();
+    score.notation.keys = key_changes
+        .into_iter()
+        .filter(|(measure, _)| *measure < count)
+        .map(|(measure, fifths)| crate::keys::KeyChange { measure, fifths })
+        .collect();
+    crate::keys::normalize(&mut score);
     let parts = std::mem::take(&mut score.parts);
     finish_parts(score, parts, warnings)
 }

@@ -211,7 +211,10 @@ pub(super) fn draw(page: &mut Page, score: &Score, ornaments: &super::ornaments:
                     let expected = state
                         .get(&(pitch.step.index(), pitch.octave))
                         .copied()
-                        .unwrap_or(key_alter(pitch.step, score.key_fifths));
+                        .unwrap_or(key_alter(
+                            pitch.step,
+                            crate::keys::key_at(score, group.anchor.measure),
+                        ));
                     if expected != pitch.alter {
                         scaled_accidental(page, cx - 11.0 * s, py, pitch.alter, s);
                     }

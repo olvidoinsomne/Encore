@@ -482,6 +482,10 @@ fn project_internal(score: &Score, part: &LinkedPart, written: bool) -> Result<P
     let mut projected = score.clone();
     projected.title = format!("{} — {}", score.title, part.name);
     projected.key_fifths = key_interval.written_key(score.key_fifths)?;
+    for change in &mut projected.notation.keys {
+        change.fifths = key_interval.written_key(change.fifths)?;
+    }
+    crate::keys::normalize(&mut projected);
     projected.parts.clear();
     let mut entries = Vec::new();
     let mut reverse_entries = BTreeMap::new();

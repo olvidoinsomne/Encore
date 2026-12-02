@@ -524,12 +524,14 @@ fn transparent_warnings_cover_expression_losses_while_repeats_are_retained() {
             .iter()
             .any(|warning| warning.contains("Tempo changes"))
     );
-    assert!(
-        imported
-            .warnings
-            .iter()
-            .any(|w| w.contains("Key signature changes"))
+    assert_eq!(
+        imported.score.notation.keys,
+        [crate::keys::KeyChange {
+            measure: 1,
+            fifths: -2
+        }]
     );
+    assert!(!imported.warnings.iter().any(|w| w.contains("key")));
     assert_eq!(imported.score.notation.repeats.len(), 1);
     assert_eq!(imported.score.playback_order().unwrap(), vec![0, 1, 0, 1]);
     assert!(!imported.warnings.iter().any(|w| w.contains("play once")));
@@ -798,4 +800,40 @@ fn dotted_128th_triplet_uses_combined_exact_arithmetic_on_import() {
         restored.parts[0].measures[0].notes[0],
         score.parts[0].measures[0].notes[0]
     );
+}
+
+#[test]
+fn key_changes_round_trip_through_musicxml_and_midi() {
+    let mut score = Score::demo();
+    crate::keys::set(&mut score, 3, -2).unwrap();
+    crate::keys::set(&mut score, 6, 0).unwrap();
+    let xml = crate::export::musicxml(&score);
+    let imported = musicxml(&xml).unwrap();
+    assert_eq!(imported.score.key_fifths, score.key_fifths);
+    assert_eq!(imported.score.notation.keys, score.notation.keys);
+    assert!(!imported.warnings.iter().any(|w| w.contains("key")));
+    let bytes = crate::export::midi(&score).unwrap();
+    let imported = midi::parse(&bytes).unwrap();
+    assert_eq!(imported.score.key_fifths, score.key_fifths);
+    assert_eq!(imported.score.notation.keys, score.notation.keys);
+}
+
+#[test]
+fn midi_key_signatures_follow_repeats_back_into_an_earlier_key() {
+    let mut score = Score::blank();
+    crate::keys::set(&mut score, 1, 3).unwrap();
+    score.notation.repeats.push(crate::repeats::RepeatRegion {
+        start: 0,
+        end: 1,
+        times: 2,
+        endings: Vec::new(),
+    });
+    let bytes = crate::export::midi(&score).unwrap();
+    let keys = bytes
+        .windows(4)
+        .filter(|w| w[..3] == [0xff, 0x59, 2])
+        .map(|w| w[3] as i8)
+        .collect::<Vec<_>>();
+    // Performed bars: 1, 2, 1, 2, 3, 4.
+    assert_eq!(keys, [0, 3, 0, 3]);
 }

@@ -145,8 +145,9 @@ impl EncoreApp {
     }
 
     fn written_key(&self) -> Result<i8, String> {
+        let measure = self.selected_or_caret_anchor().measure;
         self.entry_transposition()
-            .written_key(self.score.key_fifths)
+            .written_key(encore::keys::key_at(&self.score, measure))
     }
 
     fn set_pitch_accidental(&mut self, value: i8, relative: bool) {

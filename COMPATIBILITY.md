@@ -38,8 +38,11 @@ being rounded into a misleading score.
 MusicXML and MuseScore readers retain the supported pitches, rhythms, chords,
 rests, ties, staccato, accent, marcato, tenuto, staccatissimo, instruments, initial tempo/key/meter and available mixer
 information. They convert transposing instruments to concert pitch. Playback
-uses retained tempo marks and supported ramps. Key changes use the
-initial signature while preserving explicit note pitches. Lyrics and same-layer
+uses retained tempo marks and supported ramps. Key changes at measure starts
+are retained as regional key signatures (concert pitch); staves that disagree
+on a change keep the first staff's key, with a warning. Standard MIDI key
+signature events are retained at barlines, and a change between barlines
+starts at the next barline. Lyrics and same-layer
 slurs now retain the subset described below. Page layout, pedal/other expression lines
 and advanced articulations are not fully retained. Breve through 128th values and exact representable tuplets are supported. Nested tuplets, fractional-grid ratios and changing time signatures still need simplification in the source program first.
 When no explicit tempo is stored, import uses 120 quarter notes per minute and

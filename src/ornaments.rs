@@ -110,12 +110,12 @@ pub fn compatible(kind: OrnamentKind, note: &Note) -> bool {
 pub fn pitch_number(pitch: Pitch) -> i32 {
     (i32::from(pitch.octave) + 1) * 12 + pitch.step.semitone() + i32::from(pitch.alter)
 }
-fn neighbor(score: &Score, pitch: Pitch, up: bool, override_interval: Option<i8>) -> Pitch {
+fn neighbor(fifths: i8, pitch: Pitch, up: bool, override_interval: Option<i8>) -> Pitch {
     let position = i32::from(pitch.octave) * 7 + pitch.step.index() + if up { 1 } else { -1 };
     let step = Step::from_index(position);
     let octave = position.div_euclid(7) as i8;
     let alter = override_interval.map_or_else(
-        || key_alter(step, score.key_fifths),
+        || key_alter(step, fifths),
         |interval| {
             (pitch_number(pitch) + i32::from(interval)
                 - ((i32::from(octave) + 1) * 12 + step.semitone())) as i8
@@ -136,9 +136,10 @@ pub fn auxiliary_pitches_for_note(
         .pitches
         .first()
         .ok_or("An ornament needs a pitched principal.")?;
+    let fifths = crate::keys::key_at(score, ornament.anchor.measure);
     Ok((
-        neighbor(score, pitch, true, ornament.upper),
-        neighbor(score, pitch, false, ornament.lower),
+        neighbor(fifths, pitch, true, ornament.upper),
+        neighbor(fifths, pitch, false, ornament.lower),
     ))
 }
 pub fn auxiliary_pitches(score: &Score, ornament: &Ornament) -> Result<(Pitch, Pitch), String> {

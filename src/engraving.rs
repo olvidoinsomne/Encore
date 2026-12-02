@@ -570,19 +570,18 @@ fn collision_offsets(
                     let chord_seconds = positions.windows(2).any(|p| {
                         (p[1] - p[0]).abs() == 1 || (pitches.unpitched(part) && p[0] == p[1])
                     });
-                    let accidental = if pitches.unpitched(part) {
-                        0.0
-                    } else if style.is_some_and(|s| !s.accidentals.is_empty()) {
-                        30.0
-                    } else if n
-                        .pitches
-                        .iter()
-                        .any(|p| p.alter != key_alter(p.step, score.key_fifths))
-                    {
-                        17.0
-                    } else {
-                        0.0
-                    };
+                    let accidental =
+                        if pitches.unpitched(part) {
+                            0.0
+                        } else if style.is_some_and(|s| !s.accidentals.is_empty()) {
+                            30.0
+                        } else if n.pitches.iter().any(|p| {
+                            p.alter != key_alter(p.step, crate::keys::key_at(score, measure))
+                        }) {
+                            17.0
+                        } else {
+                            0.0
+                        };
                     let ornament = ornaments.get(&a).copied().unwrap_or_default();
                     let mark = mark_widths.get(&a).copied().unwrap_or_default();
                     let has_ornament =
@@ -702,11 +701,6 @@ pub fn engrave(score: &Score, options: &EngravingOptions) -> Vec<Page> {
         tremolos,
     };
     let groups = groups::Index::new(&layout, &parts);
-    let key = if parts.iter().any(|p| score.parts[*p].percussion.is_none()) {
-        score.key_fifths.clamp(-7, 7)
-    } else {
-        0
-    };
     let group_label_x = layout.margins.left / scale;
     let label_x = group_label_x + groups.name_padding();
     let left = label_x + if parts.len() == 1 { 46.0 } else { 85.0 } + groups.symbol_padding();
@@ -722,7 +716,7 @@ pub fn engrave(score: &Score, options: &EngravingOptions) -> Vec<Page> {
             || (boundary - measure).min(usize::from(layout.measures_per_system)),
             |l| l.end - l.start + 1,
         );
-        let header = 49.0 + key.unsigned_abs() as f32 * 7.0 + if measure == 0 { 26.0 } else { 0.0 };
+        let header = system_header(score, &parts, measure);
         // Automatic systems honor saved boundaries. A deliberate locked system
         // keeps its measure membership even when the user chooses dense music.
         while bars > 1 && locked.is_none() {
@@ -756,7 +750,13 @@ pub fn engrave(score: &Score, options: &EngravingOptions) -> Vec<Page> {
                     }
                 }
                 let need = need + collisions.values().sum::<f32>();
-                let content = widths[offset] - if offset == 0 { header } else { 13.0 } - 12.0;
+                let content = widths[offset]
+                    - if offset == 0 {
+                        header
+                    } else {
+                        measure_lead(score, &parts, m)
+                    }
+                    - 12.0;
                 need <= content
             });
             if fits {
@@ -869,8 +869,8 @@ pub fn engrave(score: &Score, options: &EngravingOptions) -> Vec<Page> {
                     }
                 }
             }
-            let header =
-                49.0 + key.unsigned_abs() as f32 * 7.0 + if measure == 0 { 26.0 } else { 0.0 };
+            let header = system_header(score, &parts, measure);
+            let key = system_key(score, &parts, measure);
 
             for (staff, &part_index) in chunk.iter().enumerate() {
                 let part = &score.parts[part_index];
@@ -932,15 +932,24 @@ pub fn engrave(score: &Score, options: &EngravingOptions) -> Vec<Page> {
                 let mut x = left;
                 for (offset, &width) in widths.iter().enumerate().take(bars) {
                     let m = measure + offset;
-                    let content_x = x
-                        + if offset == 0 { header } else { 13.0 }
-                        + grace::prefix(score, &parts, m)
-                        + percussion_prefix(score, &parts, m)
-                        + context
-                            .ornaments
-                            .widths(&parts, m)
-                            .get(&0)
-                            .map_or(0.0, |w| w.0);
+                    if offset > 0
+                        && part.percussion.is_none()
+                        && let Some((old, new)) = crate::keys::change_at(score, m)
+                    {
+                        key_change(page, x + 8.0, y, part.clef, old, new);
+                    }
+                    let content_x =
+                        x + if offset == 0 {
+                            header
+                        } else {
+                            measure_lead(score, &parts, m)
+                        } + grace::prefix(score, &parts, m)
+                            + percussion_prefix(score, &parts, m)
+                            + context
+                                .ornaments
+                                .widths(&parts, m)
+                                .get(&0)
+                                .map_or(0.0, |w| w.0);
                     let content_width = (width - (content_x - x) - 12.0).max(20.0);
                     let region = StaffRegion {
                         lines: context.pitches.lines(part_index),
@@ -1401,23 +1410,24 @@ fn system_layout(
         if score.notation.slurs.iter().any(|s| {
             s.start.part == p && s.start.measure < measure + bars && s.end.measure >= measure
         }) {
-            let header = 49.0
-                + score.key_fifths.unsigned_abs() as f32 * 7.0
-                + if measure == 0 { 26.0 } else { 0.0 };
+            let header = system_header(score, parts, measure);
             let mut x = 0.0;
             let regions = (measure..measure + bars)
                 .map(|m| {
                     let offset = m - measure;
                     let width = widths[offset];
-                    let content_x = x
-                        + if offset == 0 { header } else { 13.0 }
-                        + grace::prefix(score, parts, m)
-                        + percussion_prefix(score, parts, m)
-                        + context
-                            .ornaments
-                            .widths(parts, m)
-                            .get(&0)
-                            .map_or(0.0, |w| w.0);
+                    let content_x =
+                        x + if offset == 0 {
+                            header
+                        } else {
+                            measure_lead(score, parts, m)
+                        } + grace::prefix(score, parts, m)
+                            + percussion_prefix(score, parts, m)
+                            + context
+                                .ornaments
+                                .widths(parts, m)
+                                .get(&0)
+                                .map_or(0.0, |w| w.0);
                     let region = StaffRegion {
                         lines: context.pitches.lines(p),
                         part: p,
@@ -1747,7 +1757,10 @@ fn draw_measure_layer(
                     ledger_lines(page, hx, py, region.y);
                     let expected = *accidental_state
                         .get(&(pitch.staff_step(), pitch.octave))
-                        .unwrap_or(&key_alter(pitch.step, score.key_fifths));
+                        .unwrap_or(&key_alter(
+                            pitch.step,
+                            crate::keys::key_at(score, region.measure),
+                        ));
                     let display = style.accidental(source_pitch.midi());
                     let parenthesis_space = if matches!(
                         display,
@@ -2780,7 +2793,8 @@ fn flat(page: &mut Page, x: f32, y: f32) {
     );
     page.path(p, true, Some(INK), None, 0.0);
 }
-fn key_signature(page: &mut Page, x: f32, y: f32, clef: Clef, fifths: i8) {
+/// Staff positions of a key's accidentals, in signature order.
+fn key_positions(clef: Clef, fifths: i8) -> impl Iterator<Item = i32> {
     let positions = if fifths >= 0 {
         [8, 5, 9, 6, 3, 7, 4]
     } else {
@@ -2791,12 +2805,15 @@ fn key_signature(page: &mut Page, x: f32, y: f32, clef: Clef, fifths: i8) {
         Clef::Bass => -2,
         Clef::Alto => -1,
     };
-    for (i, position) in positions
-        .iter()
+    positions
+        .into_iter()
         .take(fifths.unsigned_abs().min(7) as usize)
-        .enumerate()
-    {
-        let py = y + 40.0 - (position + shift) as f32 * 5.0;
+        .map(move |position| position + shift)
+}
+
+fn key_signature(page: &mut Page, x: f32, y: f32, clef: Clef, fifths: i8) {
+    for (i, position) in key_positions(clef, fifths).enumerate() {
+        let py = y + 40.0 - position as f32 * 5.0;
         accidental(
             page,
             x + i as f32 * 7.0,
@@ -2804,6 +2821,54 @@ fn key_signature(page: &mut Page, x: f32, y: f32, clef: Clef, fifths: i8) {
             if fifths >= 0 { 1 } else { -1 },
         );
     }
+}
+
+/// A key change inside a system: naturals cancel the outgoing accidentals the
+/// new key does not keep, then the new signature follows.
+fn key_change(page: &mut Page, x: f32, y: f32, clef: Clef, old: i8, new: i8) {
+    let cancelled = crate::keys::cancelled(old, new);
+    let kept = old.unsigned_abs() as usize - cancelled;
+    for (i, position) in key_positions(clef, old).skip(kept).enumerate() {
+        accidental(
+            page,
+            x + i as f32 * 7.0,
+            y + 40.0 - position as f32 * 5.0,
+            0,
+        );
+    }
+    let gap = if cancelled > 0 { 3.0 } else { 0.0 };
+    key_signature(page, x + cancelled as f32 * 7.0 + gap, y, clef, new);
+}
+
+fn pitched(score: &Score, parts: &[usize]) -> bool {
+    parts.iter().any(|&p| score.parts[p].percussion.is_none())
+}
+
+/// The key signature shown at the start of a system beginning at `measure`.
+fn system_key(score: &Score, parts: &[usize], measure: usize) -> i8 {
+    if pitched(score, parts) {
+        crate::keys::key_at(score, measure).clamp(-7, 7)
+    } else {
+        0
+    }
+}
+
+/// Clef, key and (on the first system) meter before a system's first note.
+fn system_header(score: &Score, parts: &[usize], measure: usize) -> f32 {
+    49.0 + system_key(score, parts, measure).unsigned_abs() as f32 * 7.0
+        + if measure == 0 { 26.0 } else { 0.0 }
+}
+
+/// Space before the first note of a measure that does not start a system,
+/// including any key change drawn after its barline.
+fn measure_lead(score: &Score, parts: &[usize], measure: usize) -> f32 {
+    let change = match crate::keys::change_at(score, measure) {
+        Some((old, new)) if pitched(score, parts) => {
+            (crate::keys::cancelled(old, new) + new.unsigned_abs() as usize) as f32 * 7.0 + 9.0
+        }
+        _ => 0.0,
+    };
+    13.0 + change
 }
 
 fn percussion_clef(page: &mut Page, x: f32, center: f32) {

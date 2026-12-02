@@ -214,6 +214,7 @@ fn ensure_known_fields(object: &Map<String, Value>) -> Result<(), String> {
             "navigation",
             "parts",
             "layout",
+            "keys",
         ]
         .contains(&key.as_str())
         {
@@ -839,7 +840,7 @@ pub fn transpose_region(
     interval: Transposition,
 ) -> Result<(), String> {
     interval.validate()?;
-    transpose_with(score, region, |pitch| interval.written_pitch(pitch))
+    transpose_with(score, region, |pitch, _| interval.written_pitch(pitch))
 }
 
 /// Chromatic editing chooses the canonical spelling of the resulting MIDI pitch;
@@ -849,7 +850,7 @@ pub fn transpose_chromatic_region(
     region: &Region,
     semitones: i8,
 ) -> Result<(), String> {
-    transpose_with(score, region, |pitch| {
+    transpose_with(score, region, |pitch, _| {
         let midi = i16::from(pitch.midi()) + i16::from(semitones);
         if !(0..=127).contains(&midi) {
             return Err("Transposition would move a region pitch outside MIDI 0–127; no notes were changed.".into());
@@ -868,8 +869,11 @@ pub fn transpose_diatonic_region(
     if !(-21..=21).contains(&steps) {
         return Err("Diatonic transposition is limited to three octaves.".into());
     }
-    let fifths = score.key_fifths;
-    transpose_with(score, region, |pitch| {
+    let keys = (0..score.measure_count())
+        .map(|measure| crate::keys::key_at(score, measure))
+        .collect::<Vec<_>>();
+    transpose_with(score, region, |pitch, measure| {
+        let fifths = keys[measure];
         let staff_step = pitch.staff_step() + i32::from(steps);
         let step = crate::model::Step::from_index(staff_step);
         let octave = staff_step.div_euclid(7);
@@ -893,7 +897,7 @@ pub fn transpose_diatonic_region(
 fn transpose_with(
     score: &mut Score,
     region: &Region,
-    transform: impl Fn(crate::model::Pitch) -> Result<crate::model::Pitch, String>,
+    transform: impl Fn(crate::model::Pitch, usize) -> Result<crate::model::Pitch, String>,
 ) -> Result<(), String> {
     score.validate()?;
     region.validate(score)?;
@@ -916,7 +920,7 @@ fn transpose_with(
                 let mut changes = Vec::new();
                 for pitch in &mut note.pitches {
                     let old = pitch.midi();
-                    *pitch = transform(*pitch)?;
+                    *pitch = transform(*pitch, measure)?;
                     changes.push((old, pitch.midi()));
                 }
                 pitches.insert(anchor, changes);
@@ -925,7 +929,8 @@ fn transpose_with(
     }
     for symbol in &mut candidate.notation.chords {
         if region.contains(&symbol.anchor) {
-            crate::chords::map_symbol_pitches(symbol, &transform)?;
+            let measure = symbol.anchor.measure;
+            crate::chords::map_symbol_pitches(symbol, |pitch| transform(pitch, measure))?;
         }
     }
     for group in &mut candidate.notation.grace {
@@ -933,7 +938,7 @@ fn transpose_with(
         {
             for note in &mut group.notes {
                 for pitch in &mut note.pitches {
-                    *pitch = transform(*pitch)?;
+                    *pitch = transform(*pitch, group.anchor.measure)?;
                 }
             }
         }
@@ -1032,6 +1037,9 @@ pub fn delete_measures(score: &mut Score, start: usize, end: usize) -> Result<()
 }
 
 fn remap_measures(score: &mut Score, mapping: &[Option<usize>]) -> Result<(), String> {
+    let old_keys = (0..mapping.len())
+        .map(|measure| crate::keys::key_at(score, measure))
+        .collect::<Vec<_>>();
     let mut notation = checked_notation(&score.notation)?;
     let map_measure = |measure: usize| mapping.get(measure).copied().flatten();
     for key in [
@@ -1115,6 +1123,7 @@ fn remap_measures(score: &mut Score, mapping: &[Option<usize>]) -> Result<(), St
     }
     set_records(&mut notation, "tempo", tempo);
     score.notation = from_notation(notation)?;
+    crate::keys::remap(score, &old_keys, mapping);
     crate::layout::remap_measures(&mut score.notation.layout, mapping);
     for part in &mut score.notation.parts {
         crate::layout::remap_measures(&mut part.layout, mapping);

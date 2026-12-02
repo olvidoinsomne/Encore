@@ -233,6 +233,7 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
     }
     let mut initial_meter = None;
     let mut initial_key = None;
+    let mut key_changes = BTreeMap::<usize, i8>::new();
     let mut initial_tempo = None;
     let mut parts = Vec::new();
     let mut annotation_sets = Vec::new();
@@ -351,8 +352,15 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
                         if !concert_pitch && info.transpose != 0 {
                             key = concert_key(key, info.transpose);
                         }
-                        if initial_key.is_some_and(|first| first != key) {
-                            warnings.add("Key signature changes or different staff keys use the initial concert key; explicit note pitches are preserved.");
+                        if measure_index > 0 {
+                            if key_changes
+                                .insert(measure_index, key)
+                                .is_some_and(|first| first != key)
+                            {
+                                warnings.add("Staves with different key changes use the last concert key at each change; explicit note pitches are preserved.");
+                            }
+                        } else if initial_key.is_some_and(|first| first != key) {
+                            warnings.add("Staves with different opening keys use the initial concert key; explicit note pitches are preserved.");
                         } else if initial_key.is_none() {
                             initial_key = Some(key);
                             score.key_fifths = key;
@@ -661,6 +669,13 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
     for (tremolos, mapping) in tremolo_sets {
         tremolos.finish(&mut score, &mapping)?;
     }
+    let count = score.measure_count();
+    score.notation.keys = key_changes
+        .into_iter()
+        .filter(|(measure, _)| *measure < count)
+        .map(|(measure, fifths)| crate::keys::KeyChange { measure, fifths })
+        .collect();
+    crate::keys::normalize(&mut score);
     let parts = std::mem::take(&mut score.parts);
     finish_parts(score, parts, warnings)
 }

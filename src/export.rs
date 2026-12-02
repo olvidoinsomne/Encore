@@ -357,6 +357,14 @@ pub fn musicxml(score: &Score) -> String {
                     score.tempo, score.tempo
                 );
             }
+            if part.percussion.is_none()
+                && let Some((_, fifths)) = crate::keys::change_at(score, mi)
+            {
+                let _ = writeln!(
+                    out,
+                    "      <attributes><key><fifths>{fifths}</fifths></key></attributes>"
+                );
+            }
             out.push_str(&expression_directions(score, pi, mi));
             out.push_str(lines.directions(pi, mi));
             out.push_str(&crate::chords::musicxml(score, pi, mi));
@@ -917,6 +925,23 @@ pub fn midi(score: &Score) -> Result<Vec<u8>, String> {
             bytes: meta(0x59, &[score.key_fifths as u8, 0]),
         },
     ];
+    if !score.notation.keys.is_empty() {
+        // Key signature meta events follow the performed order, so a repeat or
+        // jump back into an earlier key restates that key.
+        conductor.retain(|event| !event.bytes.starts_with(&[0xff, 0x59]));
+        let mut current = None;
+        for (performed, &source) in crate::repeats::playback_order(score)?.iter().enumerate() {
+            let key = crate::keys::key_at(score, source);
+            if current != Some(key) {
+                conductor.push(Event {
+                    tick: performed as u32 * score.measure_ticks(),
+                    priority: 0,
+                    bytes: meta(0x59, &[key as u8, 0]),
+                });
+                current = Some(key);
+            }
+        }
+    }
     if !score.notation.tempo.is_empty() {
         conductor.retain(|event| !event.bytes.starts_with(&[0xff, 0x51]));
         {

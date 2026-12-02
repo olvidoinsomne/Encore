@@ -42,7 +42,7 @@ Linux verification.
 | Four independent layers, each with two voices | Complete | Eight independent rhythmic lanes now retain source identity across entry/navigation, voice-local annotations, vector engraving, native persistence, linked parts, MusicXML, MIDI and both audio engines. Secondary launch points separate beam groups. This row covers basic polyphony; advanced layer policies and cross-voice/cross-staff notation remain tracked separately. |
 | Per-pitch chord spelling and independent ties | Partial | Active chord tones now have exact tie subsets, enharmonic respelling and editable tie direction, preserved by native/event-region clipboard, linked transposition, MusicXML and performed playback. Arbitrary continuation controls, tie curvature and complete cross-voice ties remain open. |
 | Clefs and clef changes | Partial | Three fixed pitched clefs plus mapped percussion presentation. Needs other C/F/G clefs, octave variants and mid-measure changes. |
-| Keys and key changes | Partial | One constant circle-of-fifths signature. Needs regional/independent signatures, cancellation and custom/nonlinear keys. |
+| Keys and key changes | Partial | Regional key signatures start at any measure and apply to every pitched staff: Notation → Key change…, cancelling naturals inside a system, the new key at each system start, measure-aware accidentals, entry spelling, diatonic transposition and ornaments, written-part transposition, insert/delete remapping, MusicXML/MuseScore/MIDI import and MusicXML/MIDI export. Courtesy signatures at system ends, mid-measure and per-staff (independent) keys, explicit cancellation options, minor-mode naming and custom/nonlinear keys remain open. |
 | Meter and meter changes | Partial | One constant meter, now with 1–32 beats and power-of-two denominators through 128. Changes, pickup measures, additive/composite, independent and display-only meters remain open. |
 | Accidental display policies | Partial | Per-pitch automatic, forced, hidden, courtesy and parenthesized displays are editable, engraved and retained through native/MusicXML and linked transposition. Regional accidental policies and complete cross-layer/cross-bar rules remain open. |
 | Stem, beam, flag and rest placement | Partial | Anchored stem direction/hiding, beam break/join/flat overrides, head shapes and cue sizing accompany automatic engraving. Manual lengths, arbitrary beam angles/hooks and rest offsets remain open. |
@@ -637,3 +637,23 @@ a byte comparison of exports against a Linux build. The committed `examples/`
 outputs date from 0.5 and no longer match current output on any platform, so
 they cannot serve as that reference. The editor exposes no accessibility tree to
 VoiceOver (eframe's AccessKit support is not enabled).
+
+### Regional key signatures
+
+Key changes are stored as `notation.keys` (measure, fifths) after the opening
+`key_fifths`; files without changes are unchanged. `keys::key_at` drives
+engraving, accidental state, entry spelling, mouse entry, diatonic
+transposition and ornament neighbors. A change inside a system draws naturals
+for outgoing accidentals the new key drops, then the new signature, and widens
+the measure lead-in; a system starting in a new key shows only that key.
+Inserting or deleting measures keeps every surviving bar in its key. Written
+parts transpose each change. MusicXML export writes `<key>` attributes at each
+change; MIDI export emits key signature events along the performed order, so a
+repeat into an earlier key restates it. MusicXML, MuseScore and MIDI imports
+retain changes instead of reporting them as losses.
+
+Local qualification on macOS: formatting, all-target Clippy and **437 library
+and 158 editor/CLI tests** pass, including a real-frame test of the Key change
+dialog with undo. First Light with three changes was exported and its pages
+inspected. Courtesy signatures at system ends, independent per-staff keys and
+mid-measure changes remain open.

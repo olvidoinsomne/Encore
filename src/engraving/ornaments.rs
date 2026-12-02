@@ -94,11 +94,9 @@ impl<'a> Index<'a> {
                 (bottom + 22.0 + articulation_room).max(dynamic + 21.0)
             };
             let accidental = !pitches.unpitched(mark.anchor.part)
-                && (note
-                    .pitches
-                    .iter()
-                    .any(|p| p.alter != key_alter(p.step, score.key_fifths))
-                    || style.is_some_and(|s| !s.accidentals.is_empty()));
+                && (note.pitches.iter().any(|p| {
+                    p.alter != key_alter(p.step, crate::keys::key_at(score, mark.anchor.measure))
+                }) || style.is_some_and(|s| !s.accidentals.is_empty()));
             // Leave the chord's accidental column clear before drawing a roll.
             let parenthesized = !pitches.unpitched(mark.anchor.part)
                 && style.is_some_and(|s| {

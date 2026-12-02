@@ -11,6 +11,7 @@ pub mod grace;
 pub mod groups;
 pub mod import;
 pub mod instruments;
+pub mod keys;
 pub mod layout;
 pub mod lines;
 pub mod lyrics;

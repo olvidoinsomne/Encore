@@ -16,6 +16,7 @@ mod entry;
 mod expressions;
 mod grace;
 mod groups;
+mod keys;
 mod layout;
 mod lines;
 mod navigation;
@@ -172,6 +173,7 @@ pub struct EncoreApp {
     percussion_editor: percussion::Editor,
     groups_editor: groups::Editor,
     tremolos_editor: tremolos::Editor,
+    keys_editor: keys::Editor,
     master: f32,
     theme: Theme,
     needs_native_save: bool,
@@ -288,6 +290,7 @@ impl EncoreApp {
             percussion_editor: Default::default(),
             groups_editor: Default::default(),
             tremolos_editor: Default::default(),
+            keys_editor: Default::default(),
             master: 0.8,
             theme: Theme::Dark,
             needs_native_save: false,
@@ -434,6 +437,7 @@ impl EncoreApp {
         self.percussion_editor = Default::default();
         self.groups_editor = Default::default();
         self.tremolos_editor = Default::default();
+        self.keys_editor = Default::default();
         self.preview_percussion = None;
         self.cursor_measure = 0;
         self.cursor_tick = 0;
@@ -451,6 +455,7 @@ impl EncoreApp {
             self.percussion_editor.open = false;
             self.groups_editor.open = false;
             self.tremolos_editor.open = false;
+            self.keys_editor.open = false;
             self.properties = false;
             self.help = false;
             self.show_history = false;
@@ -1183,6 +1188,7 @@ impl EncoreApp {
             || self.percussion_editor.open
             || self.groups_editor.open
             || self.tremolos_editor.open
+            || self.keys_editor.open
         {
             return;
         }
@@ -1242,6 +1248,7 @@ impl EncoreApp {
                 || self.percussion_editor.open
                 || self.groups_editor.open
                 || self.tremolos_editor.open
+                || self.keys_editor.open
             {
                 break;
             }
@@ -1695,6 +1702,10 @@ impl EncoreApp {
                                 self.open_lines();
                                 ui.close();
                             }
+                            if ui.button("Key change…").clicked() {
+                                self.open_keys();
+                                ui.close();
+                            }
                             if ui.button("Measured tremolos…").clicked() {
                                 self.open_tremolos();
                                 ui.close();
@@ -1852,7 +1863,11 @@ impl EncoreApp {
                                 self.score.parts.len(),
                                 self.score.measure_count(),
                                 key_name(self.score.key_fifths)
-                            )
+                            ) + &match self.score.notation.keys.len() {
+                                0 => String::new(),
+                                1 => "  ·  1 key change".into(),
+                                n => format!("  ·  {n} key changes"),
+                            }
                         })
                         .size(12.0)
                         .color(colors.muted),
@@ -3025,11 +3040,12 @@ impl EncoreApp {
                     let step = step0
                         + ((staff.y + staff.spacing * 4.0 - pos.y) / (staff.spacing / 2.0)).round()
                             as i32;
-                    let written_key = projection
-                        .as_ref()
-                        .map_or(self.score.key_fifths, |projection| {
-                            projection.score.key_fifths
-                        });
+                    let written_key = encore::keys::key_at(
+                        projection
+                            .as_ref()
+                            .map_or(&self.score, |projection| &projection.score),
+                        staff.measure,
+                    );
                     let mut pitch =
                         drum_pitch.unwrap_or_else(|| Pitch::from_staff_step(step, written_key));
                     if drum_pitch.is_none()
@@ -3416,7 +3432,7 @@ impl EncoreApp {
                     ui.label("Title"); ui.text_edit_singleline(&mut self.score.title); ui.end_row();
                     ui.label("Composer"); ui.text_edit_singleline(&mut self.score.composer); ui.end_row();
                     ui.label("Tempo"); ui.add(egui::DragValue::new(&mut self.score.tempo).range(20..=400)); ui.end_row();
-                    ui.label("Key signature"); egui::ComboBox::from_id_salt("key-signature").selected_text(key_name(self.score.key_fifths)).show_ui(ui,|ui|{for f in -7..=7{ui.selectable_value(&mut self.score.key_fifths,f,key_name(f));}}); ui.end_row();
+                    ui.label("Key signature"); egui::ComboBox::from_id_salt("key-signature").selected_text(key_name(self.score.key_fifths)).show_ui(ui,|ui|{for f in -7..=7{if ui.selectable_value(&mut self.score.key_fifths,f,key_name(f)).changed(){encore::keys::normalize(&mut self.score);}}}); ui.end_row();
                     ui.label("Time signature"); ui.horizontal(|ui| {
                         let previous=(self.score.time_numerator,self.score.time_denominator);
                         ui.add(egui::DragValue::new(&mut self.score.time_numerator).range(1..=32)); ui.label("/");
@@ -3515,6 +3531,7 @@ impl EncoreApp {
         self.percussion_window(ctx);
         self.groups_window(ctx);
         self.tremolos_window(ctx);
+        self.keys_window(ctx);
         self.chord_dialog(ctx);
         self.instrument_lab(ctx);
         self.protect_voiced_music(&before);
