@@ -42,7 +42,7 @@ Linux verification.
 | Four independent layers, each with two voices | Complete | Eight independent rhythmic lanes now retain source identity across entry/navigation, voice-local annotations, vector engraving, native persistence, linked parts, MusicXML, MIDI and both audio engines. Secondary launch points separate beam groups. This row covers basic polyphony; advanced layer policies and cross-voice/cross-staff notation remain tracked separately. |
 | Per-pitch chord spelling and independent ties | Partial | Active chord tones now have exact tie subsets, enharmonic respelling and editable tie direction, preserved by native/event-region clipboard, linked transposition, MusicXML and performed playback. Arbitrary continuation controls, tie curvature and complete cross-voice ties remain open. |
 | Clefs and clef changes | Partial | Treble, bass and alto clefs can change at any measure on each staff (Notation → Clef change…). A change is drawn smaller before the preceding barline, doubling as the courtesy clef at a system end; systems start in the current clef. Note placement, key signatures, mouse entry, insert/delete remapping, staff removal, linked parts, MusicXML import/export and MuseScore import follow each bar's clef. Other C/F/G clefs, octave clefs, mid-measure changes (imported ones move to the next barline) and MIDI-independent clef display remain open. |
-| Keys and key changes | Partial | Regional key signatures start at any measure and apply to every pitched staff: Notation → Key change…, cancelling naturals inside a system, the new key at each system start, measure-aware accidentals, entry spelling, diatonic transposition and ornaments, written-part transposition, insert/delete remapping, MusicXML/MuseScore/MIDI import and MusicXML/MIDI export. Courtesy signatures at system ends, mid-measure and per-staff (independent) keys, explicit cancellation options, minor-mode naming and custom/nonlinear keys remain open. |
+| Keys and key changes | Partial | Regional key signatures start at any measure and apply to every pitched staff: Notation → Key change…, cancelling naturals inside a system, the new key at each system start, measure-aware accidentals, entry spelling, diatonic transposition and ornaments, written-part transposition, insert/delete remapping, MusicXML/MuseScore/MIDI import and MusicXML/MIDI export. Mid-measure and per-staff (independent) keys, explicit cancellation options, minor-mode naming and custom/nonlinear keys remain open. |
 | Meter and meter changes | Partial | Time signatures (1–32 beats, power-of-two denominators through 128) can change at any measure (Notation → Time signature change…). Bar lengths, playback, tempo maps, repeats, entry, clipboard, MusicXML/MuseScore/MIDI import and MusicXML/MIDI export follow each bar's meter; changes that would strand notes are refused. Courtesy time signatures at system ends, compound-meter rest grouping, pickup measures, additive/composite, independent and display-only meters remain open. |
 | Accidental display policies | Partial | Per-pitch automatic, forced, hidden, courtesy and parenthesized displays are editable, engraved and retained through native/MusicXML and linked transposition. Regional accidental policies and complete cross-layer/cross-bar rules remain open. |
 | Stem, beam, flag and rest placement | Partial | Anchored stem direction/hiding, beam break/join/flat overrides, head shapes and cue sizing accompany automatic engraving. Manual lengths, arbitrary beam angles/hooks and rest offsets remain open. |
@@ -705,3 +705,12 @@ commit, confirming scores without changes are unaffected. First Light with
 6/4, 12/8 and 4/4 changes was exported, played (22.2 s, exactly 40 beats at
 108 BPM) and inspected. Courtesy time signatures and compound-meter rest
 grouping remain open; the Finale reader still requires one meter.
+
+### Courtesy signatures
+
+When the next system opens with a key or time signature change, the current
+system reserves space after its final barline and draws the courtesy key
+(with cancelling naturals) and time signature there, so the change is
+announced before the turn. Clef changes were already drawn before the
+barline, which doubles as their courtesy. An engraving test confirms the
+final barline moves left only when the following system changes.

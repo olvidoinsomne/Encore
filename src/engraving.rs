@@ -719,7 +719,13 @@ pub fn engrave(score: &Score, options: &EngravingOptions) -> Vec<Page> {
         // Automatic systems honor saved boundaries. A deliberate locked system
         // keeps its measure membership even when the user chooses dense music.
         while bars > 1 && locked.is_none() {
-            let widths = system_measure_widths(&layout, measure, bars, available, header);
+            let widths = system_measure_widths(
+                &layout,
+                measure,
+                bars,
+                available - courtesy_width(score, &parts, measure + bars),
+                header,
+            );
             let fits = (0..bars).all(|offset| {
                 let m = measure + offset;
                 let dense = parts
@@ -764,7 +770,13 @@ pub fn engrave(score: &Score, options: &EngravingOptions) -> Vec<Page> {
             }
             bars -= 1;
         }
-        let widths = system_measure_widths(&layout, measure, bars, available, header);
+        let widths = system_measure_widths(
+            &layout,
+            measure,
+            bars,
+            available - courtesy_width(score, &parts, measure + bars),
+            header,
+        );
         if layout.breaks.iter().any(|b| b.before == measure && b.page)
             && !pages.last().unwrap().staves.is_empty()
         {
@@ -1031,6 +1043,35 @@ pub fn engrave(score: &Score, options: &EngravingOptions) -> Vec<Page> {
                         page.line(x + width, bar_top, x + width, bar_bottom, 0.9, INK);
                     }
                     x += width;
+                }
+                // Courtesy signatures follow the system's final barline when
+                // the next system opens in a new key or meter.
+                let next = measure + bars;
+                if courtesy_width(score, &parts, next) > 0.0 {
+                    if part.percussion.is_none()
+                        && let Some((old, new)) = crate::keys::change_at(score, next)
+                    {
+                        key_change(
+                            page,
+                            x + 8.0,
+                            y,
+                            crate::clefs::clef_at(score, part_index, next),
+                            old,
+                            new,
+                        );
+                    }
+                    if crate::meters::change_at(score, next).is_some() {
+                        let meter = score.meter_at(next);
+                        time_signature(
+                            page,
+                            x + 8.0
+                                + key_change_extent(score, &parts, next)
+                                + meter_glyph_width(meter) * 0.5,
+                            y,
+                            meter.0,
+                            meter.1,
+                        );
+                    }
                 }
             }
             groups.draw(page, score, chunk, measure, bars, group_label_x);
@@ -3011,6 +3052,25 @@ fn key_change_extent(score: &Score, parts: &[usize], measure: usize) -> f32 {
             (crate::keys::cancelled(old, new) + new.unsigned_abs() as usize) as f32 * 7.0 + 9.0
         }
         _ => 0.0,
+    }
+}
+
+/// Space after a system's final barline for courtesy key and time signatures
+/// announcing changes at `next`, the first measure of the following system.
+fn courtesy_width(score: &Score, parts: &[usize], next: usize) -> f32 {
+    if next == 0 || next >= score.measure_count() {
+        return 0.0;
+    }
+    let key = key_change_extent(score, parts, next);
+    let meter = if crate::meters::change_at(score, next).is_some() {
+        meter_glyph_width(score.meter_at(next)) + 10.0
+    } else {
+        0.0
+    };
+    if key + meter > 0.0 {
+        key + meter + 4.0
+    } else {
+        0.0
     }
 }
 

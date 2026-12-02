@@ -315,4 +315,41 @@ mod tests {
         let svg = crate::engraving::svg(&after[0]);
         assert_ne!(svg, crate::engraving::svg(&before[0]));
     }
+
+    #[test]
+    fn a_system_ending_before_a_change_carries_courtesy_signatures() {
+        use crate::engraving::{EngravingOptions, engrave};
+        use crate::layout::SystemBreak;
+        let mut score = score();
+        score.notation.layout.breaks.push(SystemBreak {
+            before: 2,
+            page: false,
+        });
+        let last_bar_end = |score: &Score| {
+            let pages = engrave(score, &EngravingOptions::default());
+            let region = pages[0]
+                .staves
+                .iter()
+                .find(|region| region.part == 0 && region.measure == 1)
+                .unwrap()
+                .clone();
+            region.x + region.width
+        };
+        let plain = last_bar_end(&score);
+        set(&mut score, 2, -3).unwrap();
+        let with_key = last_bar_end(&score);
+        crate::meters::set(&mut score, 2, 3, 4).unwrap();
+        let with_both = last_bar_end(&score);
+        // The final barline moves left to leave room after it.
+        assert!(with_key <= plain - 3.0 * 7.0, "{plain} {with_key}");
+        assert!(with_both <= with_key - 11.0, "{with_key} {with_both}");
+        // A change inside a system needs no courtesy space at the system end.
+        let mut inside = self::tests::score();
+        set(&mut inside, 1, -3).unwrap();
+        inside.notation.layout.breaks.push(SystemBreak {
+            before: 2,
+            page: false,
+        });
+        assert_eq!(last_bar_end(&inside), plain);
+    }
 }
