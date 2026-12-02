@@ -837,3 +837,63 @@ fn midi_key_signatures_follow_repeats_back_into_an_earlier_key() {
     // Performed bars: 1, 2, 1, 2, 3, 4.
     assert_eq!(keys, [0, 3, 0, 3]);
 }
+
+#[test]
+fn clef_changes_round_trip_through_musicxml() {
+    let mut score = Score::demo();
+    crate::clefs::set(&mut score, 1, 2, Clef::Treble).unwrap();
+    crate::clefs::set(&mut score, 3, 4, Clef::Alto).unwrap();
+    crate::keys::set(&mut score, 4, -1).unwrap();
+    let xml = crate::export::musicxml(&score);
+    assert!(xml.contains("<attributes><key><fifths>-1</fifths></key><clef><sign>C</sign><line>3</line></clef></attributes>"));
+    let imported = musicxml(&xml).unwrap();
+    assert_eq!(imported.score.notation.clefs, score.notation.clefs);
+    assert_eq!(imported.score.notation.keys, score.notation.keys);
+    assert!(!imported.warnings.iter().any(|w| w.contains("clef")));
+    let pitches = |s: &Score| {
+        s.parts
+            .iter()
+            .flat_map(|p| &p.measures)
+            .flat_map(|m| &m.notes)
+            .flat_map(|n| n.pitches.iter().map(|p| p.midi()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(pitches(&imported.score), pitches(&score));
+}
+
+#[test]
+fn a_musicxml_clef_change_within_a_bar_starts_at_the_next_barline() {
+    let xml = MUSICXML.replacen(
+        "</note>",
+        "</note><attributes><clef><sign>F</sign><line>4</line></clef></attributes>",
+        1,
+    );
+    let imported = musicxml(&xml).unwrap();
+    assert_eq!(imported.score.measure_count(), 2);
+    assert_eq!(crate::clefs::clef_at(&imported.score, 0, 0), Clef::Treble);
+    assert_eq!(crate::clefs::clef_at(&imported.score, 0, 1), Clef::Bass);
+    assert!(imported.warnings.iter().any(|w| w.contains("next barline")));
+}
+
+#[test]
+fn musescore_clef_changes_are_retained() {
+    let source = "<Measure><voice><Chord><durationType>whole</durationType><Note><pitch>36";
+    assert_eq!(MUSESCORE.matches(source).count(), 1);
+    let mscx = MUSESCORE.replace(
+        source,
+        "<Measure><voice><Clef><concertClefType>G</concertClefType></Clef><Chord><durationType>whole</durationType><Note><pitch>36",
+    );
+    let imported = musescore(&mscx).unwrap();
+    let left = imported
+        .score
+        .parts
+        .iter()
+        .position(|part| part.clef == Clef::Bass)
+        .expect("the lower staff opens in bass clef");
+    assert_eq!(
+        crate::clefs::clef_at(&imported.score, left, 1),
+        Clef::Treble
+    );
+    assert!(!imported.warnings.iter().any(|w| w.contains("clef")));
+    imported.score.validate().unwrap();
+}

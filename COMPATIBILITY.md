@@ -42,7 +42,8 @@ uses retained tempo marks and supported ramps. Key changes at measure starts
 are retained as regional key signatures (concert pitch); staves that disagree
 on a change keep the first staff's key, with a warning. Standard MIDI key
 signature events are retained at barlines, and a change between barlines
-starts at the next barline. Lyrics and same-layer
+starts at the next barline. Clef changes are retained per staff from MusicXML
+and MuseScore; a change inside a bar starts at the next barline. Lyrics and same-layer
 slurs now retain the subset described below. Page layout, pedal/other expression lines
 and advanced articulations are not fully retained. Breve through 128th values and exact representable tuplets are supported. Nested tuplets, fractional-grid ratios and changing time signatures still need simplification in the source program first.
 When no explicit tempo is stored, import uses 120 quarter notes per minute and

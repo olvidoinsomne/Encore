@@ -91,6 +91,8 @@ pub struct Notation {
     pub parts: Vec<crate::parts::LinkedPart>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<crate::keys::KeyChange>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub clefs: Vec<crate::clefs::ClefChange>,
 }
 
 impl Notation {
@@ -111,6 +113,7 @@ impl Notation {
             && self.navigation.is_empty()
             && self.parts.is_empty()
             && self.keys.is_empty()
+            && self.clefs.is_empty()
     }
 }
 
@@ -170,6 +173,7 @@ pub fn validate(score: &Score) -> Result<(), String> {
     crate::slurs::validate(score)?;
     crate::repeats::validate(score)?;
     crate::keys::validate(score)?;
+    crate::clefs::validate(score)?;
     crate::parts::validate_definitions(&score.notation.parts, score.parts.len())?;
     for part in &score.notation.parts {
         part.layout.validate_for_score(score.measure_count())?;
@@ -266,6 +270,7 @@ pub fn move_anchor(score: &mut Score, from: Anchor, to: Anchor) -> Result<(), St
 
 /// Call before removing the source staff, so every remaining anchor stays valid.
 pub fn remove_staff(score: &mut Score, staff: usize) {
+    crate::clefs::remove_part(score, staff);
     crate::groups::remove_staff(&mut score.notation.layout, staff);
     crate::tremolos::remove_part(score, staff);
     crate::tremolos::reindex_parts(score, staff);
@@ -338,6 +343,7 @@ pub fn truncate_measures(score: &mut Score) -> Result<(), String> {
         .navigation
         .retain(|mark| mark.measure < count);
     score.notation.keys.retain(|change| change.measure < count);
+    score.notation.clefs.retain(|change| change.measure < count);
     score.validate()
 }
 

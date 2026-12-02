@@ -7,10 +7,20 @@ struct Sound {
     head: Notehead,
 }
 struct Staff {
-    clef: Clef,
+    /// The clef in force in each measure.
+    clefs: Vec<Clef>,
     percussion: bool,
     lines: u8,
     sounds: [Option<Sound>; 128],
+}
+impl Staff {
+    fn clef(&self, measure: usize) -> Clef {
+        self.clefs
+            .get(measure)
+            .or(self.clefs.last())
+            .copied()
+            .unwrap_or(Clef::Treble)
+    }
 }
 pub(super) struct Index {
     pitched: crate::lines::PitchIndex,
@@ -33,9 +43,12 @@ impl Index {
             staves: score
                 .parts
                 .iter()
-                .map(|part| {
+                .enumerate()
+                .map(|(index, part)| {
                     let mut staff = Staff {
-                        clef: part.clef,
+                        clefs: (0..part.measures.len())
+                            .map(|measure| crate::clefs::clef_at(score, index, measure))
+                            .collect(),
                         percussion: part.percussion.is_some(),
                         lines: part.percussion.as_ref().map_or(5, |p| p.lines),
                         sounds: [None; 128],
@@ -177,7 +190,7 @@ impl Index {
         if staff.percussion {
             staff.sounds[pitch.midi() as usize].map_or(0, |s| s.position)
         } else {
-            self.pitched.written_pitch(at, pitch).staff_step() - bottom_step(staff.clef)
+            self.pitched.written_pitch(at, pitch).staff_step() - bottom_step(staff.clef(at.measure))
         }
     }
     pub(super) fn y(&self, at: Anchor, pitch: Pitch, frame: f32) -> f32 {
@@ -185,7 +198,11 @@ impl Index {
         if !self.unpitched(at.part)
             && let Some(staff) = self.staves.get(at.part)
         {
-            return pitch_y(&self.pitched.written_pitch(at, pitch), staff.clef, frame);
+            return pitch_y(
+                &self.pitched.written_pitch(at, pitch),
+                staff.clef(at.measure),
+                frame,
+            );
         }
         self.bottom(at.part, frame) - self.position(at, pitch) as f32 * 5.0
     }

@@ -1,5 +1,6 @@
 pub mod audio;
 pub mod chords;
+pub mod clefs;
 pub mod demos;
 pub mod document;
 pub mod editing;

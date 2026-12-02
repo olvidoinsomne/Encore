@@ -3064,3 +3064,57 @@ fn key_change_dialog_applies_at_the_selected_measure_and_is_undoable() {
     app.undo();
     assert_eq!(app.score, source);
 }
+
+#[test]
+fn clef_change_dialog_applies_to_the_selected_staff_and_is_undoable() {
+    let ctx = egui::Context::default();
+    configure_context(&ctx);
+    let mut source = Score::blank();
+    source.parts[1].measures[1]
+        .notes
+        .push(event(0, Duration::Quarter, &[64]));
+    let mut app = controller(source.clone());
+    app.selected = Some(Selection {
+        part: 1,
+        measure: 1,
+        note: 0,
+    });
+    app.open_clefs();
+    assert!(app.clefs_editor.open);
+    app.clefs_editor_set_clef_for_test(Clef::Treble);
+    let plain = egui::Modifiers::NONE;
+    let mut target = None;
+    let mut frame = 0;
+    for _ in 0..3 {
+        let output = ctx.run(raw_input(frame, vec![], plain), |ctx| app.ui(ctx));
+        target = visible_text_rect(&output, "Apply clef");
+        frame += 1;
+    }
+    let position = target.expect("Apply clef must be visible").center();
+    for pressed in [true, false] {
+        let _ = ctx.run(
+            raw_input(
+                frame,
+                vec![
+                    egui::Event::PointerMoved(position),
+                    egui::Event::PointerButton {
+                        pos: position,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: plain,
+                    },
+                ],
+                plain,
+            ),
+            |ctx| app.ui(ctx),
+        );
+        frame += 1;
+    }
+    assert_eq!(encore::clefs::clef_at(&app.score, 1, 0), Clef::Bass);
+    assert_eq!(encore::clefs::clef_at(&app.score, 1, 1), Clef::Treble);
+    assert_eq!(encore::clefs::clef_at(&app.score, 0, 1), Clef::Treble);
+    assert_eq!(app.score.parts, source.parts, "notes keep their pitches");
+    assert_eq!(app.undo.len(), 1);
+    app.undo();
+    assert_eq!(app.score, source);
+}

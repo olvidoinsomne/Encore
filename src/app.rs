@@ -11,6 +11,7 @@ use encore::{
 use std::{path::PathBuf, sync::mpsc, time::Duration as StdDuration};
 
 mod chords;
+mod clefs;
 mod clipboard;
 mod entry;
 mod expressions;
@@ -174,6 +175,7 @@ pub struct EncoreApp {
     groups_editor: groups::Editor,
     tremolos_editor: tremolos::Editor,
     keys_editor: keys::Editor,
+    clefs_editor: clefs::Editor,
     master: f32,
     theme: Theme,
     needs_native_save: bool,
@@ -291,6 +293,7 @@ impl EncoreApp {
             groups_editor: Default::default(),
             tremolos_editor: Default::default(),
             keys_editor: Default::default(),
+            clefs_editor: Default::default(),
             master: 0.8,
             theme: Theme::Dark,
             needs_native_save: false,
@@ -438,6 +441,7 @@ impl EncoreApp {
         self.groups_editor = Default::default();
         self.tremolos_editor = Default::default();
         self.keys_editor = Default::default();
+        self.clefs_editor = Default::default();
         self.preview_percussion = None;
         self.cursor_measure = 0;
         self.cursor_tick = 0;
@@ -456,6 +460,7 @@ impl EncoreApp {
             self.groups_editor.open = false;
             self.tremolos_editor.open = false;
             self.keys_editor.open = false;
+            self.clefs_editor.open = false;
             self.properties = false;
             self.help = false;
             self.show_history = false;
@@ -1189,6 +1194,7 @@ impl EncoreApp {
             || self.groups_editor.open
             || self.tremolos_editor.open
             || self.keys_editor.open
+            || self.clefs_editor.open
         {
             return;
         }
@@ -1249,6 +1255,7 @@ impl EncoreApp {
                 || self.groups_editor.open
                 || self.tremolos_editor.open
                 || self.keys_editor.open
+                || self.clefs_editor.open
             {
                 break;
             }
@@ -1704,6 +1711,10 @@ impl EncoreApp {
                             }
                             if ui.button("Key change…").clicked() {
                                 self.open_keys();
+                                ui.close();
+                            }
+                            if ui.button("Clef change…").clicked() {
+                                self.open_clefs();
                                 ui.close();
                             }
                             if ui.button("Measured tremolos…").clicked() {
@@ -3032,7 +3043,13 @@ impl EncoreApp {
                             })
                             .map(|sound| encore::percussion::token(sound.id))
                     });
-                    let step0 = match self.score.parts[part].clef {
+                    let step0 = match encore::clefs::clef_at(
+                        projection
+                            .as_ref()
+                            .map_or(&self.score, |projection| &projection.score),
+                        part,
+                        staff.measure,
+                    ) {
                         Clef::Treble => 30,
                         Clef::Bass => 18,
                         Clef::Alto => 24,
@@ -3532,9 +3549,15 @@ impl EncoreApp {
         self.groups_window(ctx);
         self.tremolos_window(ctx);
         self.keys_window(ctx);
+        self.clefs_window(ctx);
         self.chord_dialog(ctx);
         self.instrument_lab(ctx);
         self.protect_voiced_music(&before);
+        if !self.score.notation.clefs.is_empty() {
+            // Opening-clef and percussion edits in the Inspector can make a
+            // later clef change redundant or invalid.
+            encore::clefs::normalize(&mut self.score);
+        }
         if self.score != before && !self.skip_history {
             if self.rendering_audio
                 || self

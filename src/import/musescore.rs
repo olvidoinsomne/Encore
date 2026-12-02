@@ -234,6 +234,7 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
     let mut initial_meter = None;
     let mut initial_key = None;
     let mut key_changes = BTreeMap::<usize, i8>::new();
+    let mut clef_changes = Vec::new();
     let mut initial_tempo = None;
     let mut parts = Vec::new();
     let mut annotation_sets = Vec::new();
@@ -290,6 +291,8 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
         let mut annotation_mapping = BTreeMap::new();
         let mut lanes: BTreeMap<usize, Vec<Measure>> = BTreeMap::new();
         let mut clef = info.clef;
+        let mut current_clef = info.clef;
+        let mut staff_clef_changes = BTreeMap::<usize, Clef>::new();
         let mut velocities = BTreeMap::new();
         let mut source_start = 0_i64;
         for (measure_index, measure) in measures.iter().enumerate() {
@@ -464,7 +467,19 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
                         }
                         "Clef" => {
                             let next = parse_clef(value(item, "concertClefType").or_else(|| value(item, "subtype")).unwrap_or("G"), info.instrument.default_clef(), &mut warnings)?;
-                            if measure_index == 0 && cursor == 0 { clef = next; } else if next != clef { warnings.add("Clef changes use the initial clef; sounding pitches are preserved."); }
+                            if measure_index == 0 && cursor == 0 {
+                                clef = next;
+                            } else if next != current_clef {
+                                // Encore clef changes start at a barline.
+                                let at = if cursor == 0 {
+                                    measure_index
+                                } else {
+                                    warnings.add("A clef change within a measure starts at the next barline; sounding pitches are preserved.");
+                                    measure_index + 1
+                                };
+                                staff_clef_changes.insert(at, next);
+                            }
+                            current_clef = next;
                         }
                         "Chord" | "Rest" => {
                             if item.children().any(|n| matches!(n.tag_name().name(), "acciaccatura" | "appoggiatura" | "grace4" | "grace16" | "grace32" | "grace8after" | "grace16after" | "grace32after")) {
@@ -618,6 +633,13 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
             .filter(|other| other.name == info.name)
             .count()
             > 1;
+        for (&measure, &change) in &staff_clef_changes {
+            clef_changes.push(crate::clefs::ClefChange {
+                part: parts.len(),
+                measure,
+                clef: change,
+            });
+        }
         parts.push(Part {
             name: if same_name_staves {
                 format!("{} · staff {id}", info.name)
@@ -676,6 +698,11 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
         .map(|(measure, fifths)| crate::keys::KeyChange { measure, fifths })
         .collect();
     crate::keys::normalize(&mut score);
+    score.notation.clefs = clef_changes
+        .into_iter()
+        .filter(|change| change.measure < count && score.parts[change.part].percussion.is_none())
+        .collect();
+    crate::clefs::normalize(&mut score);
     let parts = std::mem::take(&mut score.parts);
     finish_parts(score, parts, warnings)
 }

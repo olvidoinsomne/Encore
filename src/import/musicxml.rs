@@ -156,6 +156,7 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
     let mut initial_meter = None;
     let mut initial_key = None;
     let mut key_changes = BTreeMap::<usize, i8>::new();
+    let mut clef_changes = Vec::new();
     let mut initial_tempo = None;
     let mut seen_parts = Vec::new();
     let mut group_staves = BTreeMap::new();
@@ -213,6 +214,8 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
         // Preserve source staves and map their independent voices into four layers.
         let mut lanes: BTreeMap<(u32, String), Vec<Measure>> = BTreeMap::new();
         let mut clefs = BTreeMap::new();
+        let mut opening_clefs = BTreeMap::new();
+        let mut staff_clef_changes = BTreeMap::<u32, BTreeMap<usize, Clef>>::new();
         let mut percussion = super::percussion::Xml::new(info.drums.clone());
         percussion.native(source)?;
         let percussion_staves: std::collections::BTreeSet<u32> = source
@@ -421,15 +424,28 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
                                     info.instrument.default_clef()
                                 }
                             };
-                            if measure_index != 0
-                                && clefs
-                                    .get(&staff)
-                                    .is_some_and(|previous| *previous != parsed)
+                            if measure_index == 0 && cursor == 0 {
+                                opening_clefs.insert(staff, parsed);
+                            } else if clefs
+                                .get(&staff)
+                                .copied()
+                                .unwrap_or(info.instrument.default_clef())
+                                != parsed
                             {
-                                warnings.add("Clef changes use the initial clef; sounding pitches are preserved.");
-                            } else {
-                                clefs.insert(staff, parsed);
+                                // Encore clef changes start at a barline. A change
+                                // within a bar takes effect from the next one.
+                                let at = if cursor == 0 {
+                                    measure_index
+                                } else {
+                                    warnings.add("A clef change within a measure starts at the next barline; sounding pitches are preserved.");
+                                    measure_index + 1
+                                };
+                                staff_clef_changes
+                                    .entry(staff)
+                                    .or_default()
+                                    .insert(at, parsed);
                             }
+                            clefs.insert(staff, parsed);
                             if number::<i8>(clef, "clef-octave-change")?.unwrap_or(0) != 0 {
                                 warnings.add("Octave-clef glyphs use the nearest standard clef; MusicXML sounding pitches are preserved.");
                             }
@@ -927,6 +943,13 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
             if layer_count.count_ones() > 1 {
                 warnings.add("Independent MusicXML voices are preserved in up to eight rhythmic lanes (two voices per layer) on their source staff.");
             }
+            for (&measure, &clef) in staff_clef_changes.get(&staff).into_iter().flatten() {
+                clef_changes.push(crate::clefs::ClefChange {
+                    part: parts.len(),
+                    measure,
+                    clef,
+                });
+            }
             parts.push(Part {
                 name: if split {
                     format!("{} · staff {staff}", info.name)
@@ -935,7 +958,7 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
                 },
                 instrument: info.instrument,
                 percussion: percussion.finish(staff),
-                clef: clefs
+                clef: opening_clefs
                     .get(&staff)
                     .copied()
                     .unwrap_or(info.instrument.default_clef()),
@@ -991,6 +1014,11 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
         .map(|(measure, fifths)| crate::keys::KeyChange { measure, fifths })
         .collect();
     crate::keys::normalize(&mut score);
+    score.notation.clefs = clef_changes
+        .into_iter()
+        .filter(|change| change.measure < count && score.parts[change.part].percussion.is_none())
+        .collect();
+    crate::clefs::normalize(&mut score);
     let parts = std::mem::take(&mut score.parts);
     finish_parts(score, parts, warnings)
 }

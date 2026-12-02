@@ -645,6 +645,16 @@ fn project_notation(
             .get(anchor)
             .is_some_and(|pitches| !pitches.is_empty())
     };
+    score.notation.clefs.retain_mut(|change| {
+        match source_staves.iter().position(|staff| *staff == change.part) {
+            Some(index) => {
+                change.part = index;
+                true
+            }
+            None => false,
+        }
+    });
+    crate::clefs::normalize(score);
     score.notation.lyrics.retain_mut(|lyric| {
         if !map(&mut lyric.anchor) {
             return false;

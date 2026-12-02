@@ -58,7 +58,11 @@ impl EncoreApp {
                     } else if notes.iter().any(|other| other.lane() != note.lane()) {
                         note.layer.is_multiple_of(2)
                     } else {
-                        let center = match self.score.parts[selection.part].clef {
+                        let center = match encore::clefs::clef_at(
+                            &self.score,
+                            selection.part,
+                            selection.measure,
+                        ) {
                             Clef::Treble => 34,
                             Clef::Bass => 22,
                             Clef::Alto => 28,

@@ -756,7 +756,8 @@ pub fn engrave(score: &Score, options: &EngravingOptions) -> Vec<Page> {
                     } else {
                         measure_lead(score, &parts, m)
                     }
-                    - 12.0;
+                    - 12.0
+                    - measure_trail(score, &parts, m);
                 need <= content
             });
             if fits {
@@ -917,8 +918,9 @@ pub fn engrave(score: &Score, options: &EngravingOptions) -> Vec<Page> {
                 if part.percussion.is_some() {
                     percussion_clef(page, left + 17.0, y + 20.0);
                 } else {
-                    clef(page, left + 17.0, y, part.clef);
-                    key_signature(page, left + 38.0, y, part.clef, key);
+                    let opening = crate::clefs::clef_at(score, part_index, measure);
+                    clef(page, left + 17.0, y, opening);
+                    key_signature(page, left + 38.0, y, opening, key);
                 }
                 if measure == 0 {
                     time_signature(
@@ -936,7 +938,14 @@ pub fn engrave(score: &Score, options: &EngravingOptions) -> Vec<Page> {
                         && part.percussion.is_none()
                         && let Some((old, new)) = crate::keys::change_at(score, m)
                     {
-                        key_change(page, x + 8.0, y, part.clef, old, new);
+                        key_change(
+                            page,
+                            x + 8.0,
+                            y,
+                            crate::clefs::clef_at(score, part_index, m),
+                            old,
+                            new,
+                        );
                     }
                     let content_x =
                         x + if offset == 0 {
@@ -950,7 +959,9 @@ pub fn engrave(score: &Score, options: &EngravingOptions) -> Vec<Page> {
                                 .widths(&parts, m)
                                 .get(&0)
                                 .map_or(0.0, |w| w.0);
-                    let content_width = (width - (content_x - x) - 12.0).max(20.0);
+                    let content_width =
+                        (width - (content_x - x) - 12.0 - measure_trail(score, &parts, m))
+                            .max(20.0);
                     let region = StaffRegion {
                         lines: context.pitches.lines(part_index),
                         part: part_index,
@@ -979,6 +990,13 @@ pub fn engrave(score: &Score, options: &EngravingOptions) -> Vec<Page> {
                         );
                     }
                     draw_measure(page, score, &region, options, &context);
+                    if m + 1 < count
+                        && let Some(next) = crate::clefs::change_at(score, part_index, m + 1)
+                    {
+                        // A clef change sits before the barline; at a system end it
+                        // doubles as the courtesy clef.
+                        small_clef(page, x + width - 4.0, y, next);
+                    }
                     page.staves.push(region);
                     if groups.staff_bars(part_index) && m + 1 == count {
                         page.line(
@@ -1437,7 +1455,11 @@ fn system_layout(
                         width,
                         spacing: SPACING,
                         content_x,
-                        content_width: (width - (content_x - x) - 12.0).max(20.0),
+                        content_width: (width
+                            - (content_x - x)
+                            - 12.0
+                            - measure_trail(score, parts, m))
+                        .max(20.0),
                         temporal_anchors: context.spacing[m].clone(),
                         anchor_offsets: context.offsets.get(&(p, m)).cloned().unwrap_or_default(),
                     };
@@ -1995,7 +2017,7 @@ fn draw_measure_layer(
     draw_tuplets(
         page,
         region,
-        part.clef,
+        crate::clefs::clef_at(score, region.part, region.measure),
         &layer_notes,
         voice == 1
             || (multiple_layers
@@ -2838,6 +2860,103 @@ fn key_change(page: &mut Page, x: f32, y: f32, clef: Clef, old: i8, new: i8) {
     }
     let gap = if cancelled > 0 { 3.0 } else { 0.0 };
     key_signature(page, x + cancelled as f32 * 7.0 + gap, y, clef, new);
+}
+
+/// Space reserved at the end of a measure for a clef change before the
+/// following barline.
+fn measure_trail(score: &Score, parts: &[usize], measure: usize) -> f32 {
+    if measure + 1 < score.measure_count() && crate::clefs::any_change_at(score, parts, measure + 1)
+    {
+        22.0
+    } else {
+        0.0
+    }
+}
+
+/// A clef change: the standard clef drawn at three-quarter size, anchored on
+/// the line the clef names so the staff positions it implies are unchanged,
+/// and right-aligned so it ends at `right`.
+fn small_clef(page: &mut Page, right: f32, y: f32, c: Clef) {
+    let x = right;
+    const SCALE: f32 = 0.75;
+    let first = page.items.len();
+    clef(page, x, y, c);
+    let anchor = y + match c {
+        Clef::Treble => 30.0,
+        Clef::Bass => 10.0,
+        Clef::Alto => 20.0,
+    };
+    let scale = |(px, py): (f32, f32)| (x + (px - x) * SCALE, anchor + (py - anchor) * SCALE);
+    for item in &mut page.items[first..] {
+        match item {
+            Primitive::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                width,
+                ..
+            } => {
+                (*x1, *y1) = scale((*x1, *y1));
+                (*x2, *y2) = scale((*x2, *y2));
+                *width *= SCALE;
+            }
+            Primitive::Ellipse {
+                cx,
+                cy,
+                rx,
+                ry,
+                width,
+                ..
+            } => {
+                (*cx, *cy) = scale((*cx, *cy));
+                *rx *= SCALE;
+                *ry *= SCALE;
+                *width *= SCALE;
+            }
+            Primitive::Path { points, width, .. } => {
+                for point in points.iter_mut() {
+                    *point = scale(*point);
+                }
+                *width *= SCALE;
+            }
+            Primitive::Text {
+                x: tx, y: ty, size, ..
+            } => {
+                (*tx, *ty) = scale((*tx, *ty));
+                *size *= SCALE;
+            }
+        }
+    }
+    let extent = page.items[first..]
+        .iter()
+        .map(|item| match item {
+            Primitive::Line { x1, x2, width, .. } => x1.max(*x2) + width / 2.0,
+            Primitive::Ellipse { cx, rx, width, .. } => cx + rx + width / 2.0,
+            Primitive::Path { points, width, .. } => {
+                points.iter().map(|p| p.0).fold(f32::MIN, f32::max) + width / 2.0
+            }
+            Primitive::Text { x, size, .. } => x + size * 0.6,
+        })
+        .fold(f32::MIN, f32::max);
+    if extent.is_finite() {
+        let dx = right - extent;
+        for item in &mut page.items[first..] {
+            match item {
+                Primitive::Line { x1, x2, .. } => {
+                    *x1 += dx;
+                    *x2 += dx;
+                }
+                Primitive::Ellipse { cx, .. } => *cx += dx,
+                Primitive::Path { points, .. } => {
+                    for point in points.iter_mut() {
+                        point.0 += dx;
+                    }
+                }
+                Primitive::Text { x, .. } => *x += dx,
+            }
+        }
+    }
 }
 
 fn pitched(score: &Score, parts: &[usize]) -> bool {

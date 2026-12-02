@@ -215,6 +215,7 @@ fn ensure_known_fields(object: &Map<String, Value>) -> Result<(), String> {
             "parts",
             "layout",
             "keys",
+            "clefs",
         ]
         .contains(&key.as_str())
         {
@@ -1040,6 +1041,7 @@ fn remap_measures(score: &mut Score, mapping: &[Option<usize>]) -> Result<(), St
     let old_keys = (0..mapping.len())
         .map(|measure| crate::keys::key_at(score, measure))
         .collect::<Vec<_>>();
+    let old_clefs = crate::clefs::snapshot(score, mapping.len());
     let mut notation = checked_notation(&score.notation)?;
     let map_measure = |measure: usize| mapping.get(measure).copied().flatten();
     for key in [
@@ -1124,6 +1126,7 @@ fn remap_measures(score: &mut Score, mapping: &[Option<usize>]) -> Result<(), St
     set_records(&mut notation, "tempo", tempo);
     score.notation = from_notation(notation)?;
     crate::keys::remap(score, &old_keys, mapping);
+    crate::clefs::remap(score, &old_clefs, mapping);
     crate::layout::remap_measures(&mut score.notation.layout, mapping);
     for part in &mut score.notation.parts {
         crate::layout::remap_measures(&mut part.layout, mapping);

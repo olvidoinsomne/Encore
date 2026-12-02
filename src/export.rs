@@ -265,6 +265,14 @@ impl<'a> Timeline<'a> {
 
 /// A concert-pitch MusicXML 4.0 score. Gaps are filled by explicit rests, so
 /// every part has an identical measured timeline in other notation programs.
+fn clef_sign(clef: Clef) -> (&'static str, u8) {
+    match clef {
+        Clef::Treble => ("G", 2),
+        Clef::Bass => ("F", 4),
+        Clef::Alto => ("C", 3),
+    }
+}
+
 pub fn musicxml(score: &Score) -> String {
     if score.validate().is_err() {
         return String::new();
@@ -340,11 +348,7 @@ pub fn musicxml(score: &Score) -> String {
                     );
                     out.push_str(&percussion::native(part));
                 } else {
-                    let (sign, line) = match part.clef {
-                        Clef::Treble => ("G", 2),
-                        Clef::Bass => ("F", 4),
-                        Clef::Alto => ("C", 3),
-                    };
+                    let (sign, line) = clef_sign(part.clef);
                     let _ = writeln!(
                         out,
                         "      <attributes><divisions>{PPQ}</divisions><key><fifths>{}</fifths></key><time><beats>{}</beats><beat-type>{}</beat-type></time><clef><sign>{sign}</sign><line>{line}</line></clef></attributes>",
@@ -357,13 +361,19 @@ pub fn musicxml(score: &Score) -> String {
                     score.tempo, score.tempo
                 );
             }
-            if part.percussion.is_none()
-                && let Some((_, fifths)) = crate::keys::change_at(score, mi)
-            {
-                let _ = writeln!(
-                    out,
-                    "      <attributes><key><fifths>{fifths}</fifths></key></attributes>"
-                );
+            if part.percussion.is_none() {
+                let key = crate::keys::change_at(score, mi)
+                    .map(|(_, fifths)| format!("<key><fifths>{fifths}</fifths></key>"))
+                    .unwrap_or_default();
+                let clef = crate::clefs::change_at(score, pi, mi)
+                    .map(|clef| {
+                        let (sign, line) = clef_sign(clef);
+                        format!("<clef><sign>{sign}</sign><line>{line}</line></clef>")
+                    })
+                    .unwrap_or_default();
+                if !key.is_empty() || !clef.is_empty() {
+                    let _ = writeln!(out, "      <attributes>{key}{clef}</attributes>");
+                }
             }
             out.push_str(&expression_directions(score, pi, mi));
             out.push_str(lines.directions(pi, mi));

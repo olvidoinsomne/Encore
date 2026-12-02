@@ -41,7 +41,7 @@ Linux verification.
 | Grace notes, slashed/unslashed groups and playback | Partial | Editable before/after groups retain pitches/chords, values, dots, beam choices, size, slash, principal connector and bounded borrowed-time playback across native, linked parts and MusicXML. MuseScore imports before/after groups and pickups. Ordinary-entry conversion/rebar shortcuts, grace-specific lyric/articulation/tuplet/tie structures and inserted global make-time remain open. |
 | Four independent layers, each with two voices | Complete | Eight independent rhythmic lanes now retain source identity across entry/navigation, voice-local annotations, vector engraving, native persistence, linked parts, MusicXML, MIDI and both audio engines. Secondary launch points separate beam groups. This row covers basic polyphony; advanced layer policies and cross-voice/cross-staff notation remain tracked separately. |
 | Per-pitch chord spelling and independent ties | Partial | Active chord tones now have exact tie subsets, enharmonic respelling and editable tie direction, preserved by native/event-region clipboard, linked transposition, MusicXML and performed playback. Arbitrary continuation controls, tie curvature and complete cross-voice ties remain open. |
-| Clefs and clef changes | Partial | Three fixed pitched clefs plus mapped percussion presentation. Needs other C/F/G clefs, octave variants and mid-measure changes. |
+| Clefs and clef changes | Partial | Treble, bass and alto clefs can change at any measure on each staff (Notation → Clef change…). A change is drawn smaller before the preceding barline, doubling as the courtesy clef at a system end; systems start in the current clef. Note placement, key signatures, mouse entry, insert/delete remapping, staff removal, linked parts, MusicXML import/export and MuseScore import follow each bar's clef. Other C/F/G clefs, octave clefs, mid-measure changes (imported ones move to the next barline) and MIDI-independent clef display remain open. |
 | Keys and key changes | Partial | Regional key signatures start at any measure and apply to every pitched staff: Notation → Key change…, cancelling naturals inside a system, the new key at each system start, measure-aware accidentals, entry spelling, diatonic transposition and ornaments, written-part transposition, insert/delete remapping, MusicXML/MuseScore/MIDI import and MusicXML/MIDI export. Courtesy signatures at system ends, mid-measure and per-staff (independent) keys, explicit cancellation options, minor-mode naming and custom/nonlinear keys remain open. |
 | Meter and meter changes | Partial | One constant meter, now with 1–32 beats and power-of-two denominators through 128. Changes, pickup measures, additive/composite, independent and display-only meters remain open. |
 | Accidental display policies | Partial | Per-pitch automatic, forced, hidden, courtesy and parenthesized displays are editable, engraved and retained through native/MusicXML and linked transposition. Regional accidental policies and complete cross-layer/cross-bar rules remain open. |
@@ -657,3 +657,24 @@ and 158 editor/CLI tests** pass, including a real-frame test of the Key change
 dialog with undo. First Light with three changes was exported and its pages
 inspected. Courtesy signatures at system ends, independent per-staff keys and
 mid-measure changes remain open.
+
+### Clef changes
+
+Clef changes are stored per staff as `notation.clefs` (part, measure, clef);
+`Part::clef` stays the opening clef, so existing files are unchanged.
+`clefs::clef_at` drives the display pitch index, so noteheads, ledger lines,
+stems, tuplets, key signature positions and mouse entry all follow the bar's
+clef. A change is drawn at three-quarter size, right-aligned before the
+preceding barline, with room reserved in that bar; at a system end it serves
+as the courtesy clef, and the next system opens in the new clef. Inserting or
+deleting measures keeps every surviving bar in its clef, removing a staff drops
+its changes, and linked parts carry changes for their staves. MusicXML export
+writes `<clef>` attributes beside any key change at that bar; MusicXML and
+MuseScore imports keep clef changes instead of reporting them as losses, moving
+a change inside a bar to the next barline with a warning.
+
+Local qualification on macOS: formatting, all-target Clippy and **445 library
+and 159 editor/CLI tests** pass, including a real-frame Clef change dialog test
+with undo and an engraving test confirming middle C moves twelve staff steps
+across a treble-to-bass change. First Light with clef changes on two staves was
+exported and inspected. Mid-measure changes and octave/other clefs remain open.
