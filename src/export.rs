@@ -265,12 +265,14 @@ impl<'a> Timeline<'a> {
 
 /// A concert-pitch MusicXML 4.0 score. Gaps are filled by explicit rests, so
 /// every part has an identical measured timeline in other notation programs.
-fn clef_sign(clef: Clef) -> (&'static str, u8) {
-    match clef {
-        Clef::Treble => ("G", 2),
-        Clef::Bass => ("F", 4),
-        Clef::Alto => ("C", 3),
-    }
+fn clef_xml(clef: Clef) -> String {
+    let (sign, line, octave) = clef.musicxml();
+    let octave = if octave == 0 {
+        String::new()
+    } else {
+        format!("<clef-octave-change>{octave}</clef-octave-change>")
+    };
+    format!("<clef><sign>{sign}</sign><line>{line}</line>{octave}</clef>")
 }
 
 pub fn musicxml(score: &Score) -> String {
@@ -355,10 +357,10 @@ pub fn musicxml(score: &Score) -> String {
                     );
                     out.push_str(&percussion::native(part));
                 } else {
-                    let (sign, line) = clef_sign(part.clef);
+                    let clef = clef_xml(part.clef);
                     let _ = writeln!(
                         out,
-                        "      <attributes><divisions>{PPQ}</divisions><key><fifths>{}</fifths></key><time><beats>{}</beats><beat-type>{}</beat-type></time><clef><sign>{sign}</sign><line>{line}</line></clef></attributes>",
+                        "      <attributes><divisions>{PPQ}</divisions><key><fifths>{}</fifths></key><time><beats>{}</beats><beat-type>{}</beat-type></time>{clef}</attributes>",
                         score.key_fifths, score.time_numerator, score.time_denominator
                     );
                 }
@@ -382,10 +384,7 @@ pub fn musicxml(score: &Score) -> String {
                     .map(|(_, fifths)| format!("<key><fifths>{fifths}</fifths></key>"))
                     .unwrap_or_default();
                 let clef = crate::clefs::change_at(score, pi, mi)
-                    .map(|clef| {
-                        let (sign, line) = clef_sign(clef);
-                        format!("<clef><sign>{sign}</sign><line>{line}</line></clef>")
-                    })
+                    .map(clef_xml)
                     .unwrap_or_default();
                 if !key.is_empty() || !time.is_empty() || !clef.is_empty() {
                     let _ = writeln!(out, "      <attributes>{key}{time}{clef}</attributes>");
@@ -524,6 +523,16 @@ pub fn musicxml(score: &Score) -> String {
                 if cursor < measure_ticks {
                     write_gap(&mut out, measure_ticks - cursor, layer);
                 }
+            }
+            // Clef changes inside the bar: step back to each position, change
+            // the clef, and return to the barline.
+            for (tick, clef) in crate::clefs::within(score, pi, mi) {
+                let back = measure_ticks - tick;
+                let _ = writeln!(
+                    out,
+                    "      <backup><duration>{back}</duration></backup><attributes>{}</attributes><forward><duration>{back}</duration></forward>",
+                    clef_xml(clef)
+                );
             }
             out.push_str(&crate::repeats::musicxml_navigation_after_measure(
                 score, mi,

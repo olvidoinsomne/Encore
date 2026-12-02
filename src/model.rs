@@ -412,6 +412,104 @@ pub enum Clef {
     Treble,
     Bass,
     Alto,
+    Tenor,
+    Soprano,
+    MezzoSoprano,
+    Baritone,
+    /// Treble clef sounding an octave lower than written (guitar, tenor voice).
+    Treble8vb,
+    /// Treble clef sounding an octave higher than written (piccolo parts).
+    Treble8va,
+    /// Bass clef sounding an octave lower than written (contrabass parts).
+    Bass8vb,
+}
+
+/// The three clef symbols. Each names a pitch on the line it sits on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClefFamily {
+    G,
+    F,
+    C,
+}
+
+impl Clef {
+    pub const ALL: [Clef; 10] = [
+        Clef::Treble,
+        Clef::Bass,
+        Clef::Alto,
+        Clef::Tenor,
+        Clef::Soprano,
+        Clef::MezzoSoprano,
+        Clef::Baritone,
+        Clef::Treble8vb,
+        Clef::Treble8va,
+        Clef::Bass8vb,
+    ];
+    pub fn family(self) -> ClefFamily {
+        match self {
+            Clef::Treble | Clef::Treble8vb | Clef::Treble8va => ClefFamily::G,
+            Clef::Bass | Clef::Baritone | Clef::Bass8vb => ClefFamily::F,
+            Clef::Alto | Clef::Tenor | Clef::Soprano | Clef::MezzoSoprano => ClefFamily::C,
+        }
+    }
+    /// The staff line the clef sits on, counted 1–5 from the bottom.
+    pub fn line(self) -> i32 {
+        match self {
+            Clef::Treble | Clef::Treble8vb | Clef::Treble8va => 2,
+            Clef::Bass | Clef::Bass8vb => 4,
+            Clef::Baritone => 3,
+            Clef::Alto => 3,
+            Clef::Tenor => 4,
+            Clef::Soprano => 1,
+            Clef::MezzoSoprano => 2,
+        }
+    }
+    /// Octaves between written and sounding pitch (−1: sounds lower).
+    pub fn octave(self) -> i32 {
+        match self {
+            Clef::Treble8vb | Clef::Bass8vb => -1,
+            Clef::Treble8va => 1,
+            _ => 0,
+        }
+    }
+    /// Staff step (octave × 7 + diatonic step) of the sounding pitch on the
+    /// bottom line.
+    pub fn bottom_step(self) -> i32 {
+        let named = match self.family() {
+            ClefFamily::G => 4 * 7 + 4, // G4
+            ClefFamily::F => 3 * 7 + 3, // F3
+            ClefFamily::C => 4 * 7,     // C4
+        };
+        named + 7 * self.octave() - 2 * (self.line() - 1)
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Clef::Treble => "Treble",
+            Clef::Bass => "Bass",
+            Clef::Alto => "Alto",
+            Clef::Tenor => "Tenor",
+            Clef::Soprano => "Soprano",
+            Clef::MezzoSoprano => "Mezzo-soprano",
+            Clef::Baritone => "Baritone",
+            Clef::Treble8vb => "Treble 8vb",
+            Clef::Treble8va => "Treble 8va",
+            Clef::Bass8vb => "Bass 8vb",
+        }
+    }
+    /// MusicXML sign, line and octave change.
+    pub fn musicxml(self) -> (&'static str, i32, i32) {
+        let sign = match self.family() {
+            ClefFamily::G => "G",
+            ClefFamily::F => "F",
+            ClefFamily::C => "C",
+        };
+        (sign, self.line(), self.octave())
+    }
+    pub fn from_musicxml(sign: &str, line: i32, octave: i32) -> Option<Self> {
+        Clef::ALL
+            .into_iter()
+            .find(|clef| clef.musicxml() == (sign, line, octave))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

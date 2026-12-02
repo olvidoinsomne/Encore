@@ -874,17 +874,28 @@ fn clef_changes_round_trip_through_musicxml() {
 }
 
 #[test]
-fn a_musicxml_clef_change_within_a_bar_starts_at_the_next_barline() {
+fn a_musicxml_clef_change_within_a_bar_keeps_its_position_and_round_trips() {
+    // The change follows the first quarter note of bar 1.
     let xml = MUSICXML.replacen(
         "</note>",
         "</note><attributes><clef><sign>F</sign><line>4</line></clef></attributes>",
         1,
     );
     let imported = musicxml(&xml).unwrap();
-    assert_eq!(imported.score.measure_count(), 2);
-    assert_eq!(crate::clefs::clef_at(&imported.score, 0, 0), Clef::Treble);
-    assert_eq!(crate::clefs::clef_at(&imported.score, 0, 1), Clef::Bass);
-    assert!(imported.warnings.iter().any(|w| w.contains("next barline")));
+    let score = &imported.score;
+    assert_eq!(crate::clefs::clef_at_tick(score, 0, 0, 0), Clef::Treble);
+    assert_eq!(crate::clefs::clef_at_tick(score, 0, 0, 480), Clef::Bass);
+    assert_eq!(crate::clefs::clef_at(score, 0, 1), Clef::Bass);
+    assert!(!imported.warnings.iter().any(|w| w.contains("clef")));
+    let exported = crate::export::musicxml(score);
+    let again = musicxml(&exported).unwrap();
+    assert_eq!(again.score.notation.clefs, score.notation.clefs);
+    // Octave and C clefs survive export and import too.
+    let mut tenor = score.clone();
+    crate::clefs::set_at(&mut tenor, 0, 1, 960, Clef::Tenor).unwrap();
+    crate::clefs::set(&mut tenor, 1, 1, Clef::Bass8vb).unwrap();
+    let again = musicxml(&crate::export::musicxml(&tenor)).unwrap();
+    assert_eq!(again.score.notation.clefs, tenor.notation.clefs);
 }
 
 #[test]

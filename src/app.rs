@@ -2283,7 +2283,7 @@ impl EncoreApp {
             ui.text_edit_singleline(&mut part.name);
             if part.percussion.is_none() {
                 egui::ComboBox::from_id_salt("instrument-select").selected_text(part.instrument.name()).show_ui(ui, |ui| { for &i in Instrument::ALL { ui.selectable_value(&mut part.instrument, i, i.name()); } });
-                egui::ComboBox::from_label("Clef").selected_text(format!("{:?}",part.clef)).show_ui(ui, |ui| { for c in [Clef::Treble,Clef::Bass,Clef::Alto] { ui.selectable_value(&mut part.clef,c,format!("{c:?}")); } });
+                egui::ComboBox::from_label("Clef").selected_text(part.clef.name()).show_ui(ui, |ui| { for c in Clef::ALL { ui.selectable_value(&mut part.clef,c,c.name()); } });
             } else {ui.label("Unpitched percussion");}
             ui.add(egui::Slider::new(&mut part.pan, -1.0..=1.0).text("pan"));
             if ui.button("Percussion map…").clicked() {self.open_percussion();}
@@ -3058,17 +3058,14 @@ impl EncoreApp {
                             })
                             .map(|sound| encore::percussion::token(sound.id))
                     });
-                    let step0 = match encore::clefs::clef_at(
+                    let step0 = encore::clefs::clef_at(
                         projection
                             .as_ref()
                             .map_or(&self.score, |projection| &projection.score),
                         part,
                         staff.measure,
-                    ) {
-                        Clef::Treble => 30,
-                        Clef::Bass => 18,
-                        Clef::Alto => 24,
-                    };
+                    )
+                    .bottom_step();
                     let step = step0
                         + ((staff.y + staff.spacing * 4.0 - pos.y) / (staff.spacing / 2.0)).round()
                             as i32;

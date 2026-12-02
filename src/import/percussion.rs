@@ -200,11 +200,7 @@ impl Xml {
             _ => return Err("Invalid unpitched display step.".into()),
         };
         let octave = number::<i8>(unpitched, "display-octave")?.unwrap_or(4);
-        let baseline = match clef {
-            Clef::Treble => 30,
-            Clef::Bass => 18,
-            Clef::Alto => 24,
-        };
+        let baseline = clef.bottom_step();
         let position = i32::from(octave) * 7 + step.index() - baseline;
         if !(-16..=24).contains(&position) {
             return Err("Unpitched display position exceeds the supported staff range.".into());

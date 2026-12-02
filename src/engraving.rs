@@ -172,6 +172,9 @@ fn interpolate_anchors(anchors: &[(f32, f32)], value: f32, inverse: bool) -> f32
 /// Onsets, ends, and beats from every visible staff form shared spacing anchors.
 /// A minimum glyph allowance plus square-root time gives short-note bursts room
 /// while sustained notes consume less space than a linear tick scale would.
+/// Space reserved before a note for a clef change inside the bar.
+const MID_BAR_CLEF_WIDTH: f32 = 24.0;
+
 fn temporal_spacing(
     score: &Score,
     parts: &[usize],
@@ -205,6 +208,16 @@ fn temporal_spacing(
             }
         }
     }
+    // A clef change inside the bar needs room before the note it precedes.
+    let mut clef_widths = BTreeMap::<u32, f32>::new();
+    for &part in parts {
+        for (tick, _) in crate::clefs::within(score, part, measure) {
+            if tick < ticks {
+                clef_widths.insert(tick, MID_BAR_CLEF_WIDTH);
+            }
+        }
+    }
+    times.extend(clef_widths.keys().copied());
     let mut lyric_widths = BTreeMap::<u32, f32>::new();
     let grace_widths = grace::widths(score, parts, measure);
     let ornament_widths = ornaments.widths(parts, measure);
@@ -261,6 +274,7 @@ fn temporal_spacing(
                 cumulative += grace_space;
             }
             cumulative += ornament_space;
+            cumulative += clef_widths.get(&time).copied().unwrap_or(0.0);
             cumulative += drum_widths.get(&previous).copied().unwrap_or(0.0)
                 + drum_widths.get(&time).copied().unwrap_or(0.0);
         }
@@ -414,11 +428,7 @@ impl Page {
 }
 
 fn bottom_step(clef: Clef) -> i32 {
-    match clef {
-        Clef::Treble => 30,
-        Clef::Bass => 18,
-        Clef::Alto => 24,
-    }
+    clef.bottom_step()
 }
 fn pitch_y(pitch: &Pitch, clef: Clef, y: f32) -> f32 {
     y + 40.0 - (pitch.staff_step() - bottom_step(clef)) as f32 * 5.0
@@ -1657,6 +1667,7 @@ fn draw_measure(
             context,
         );
     }
+    draw_mid_bar_clefs(page, score, region);
     if score.notation.expressions.iter().any(|mark| {
         mark.anchor.part == region.part && mark.kind == crate::expressions::ExpressionKind::Dynamic
     }) {
@@ -2897,20 +2908,39 @@ fn flat(page: &mut Page, x: f32, y: f32) {
 }
 /// Staff positions of a key's accidentals, in signature order.
 fn key_positions(clef: Clef, fifths: i8) -> impl Iterator<Item = i32> {
+    // Tenor-clef sharps conventionally start low, on the second line.
+    if clef == Clef::Tenor && fifths > 0 {
+        return [2, 6, 3, 7, 4, 8, 5]
+            .into_iter()
+            .take(fifths.unsigned_abs().min(7) as usize)
+            .collect::<Vec<_>>()
+            .into_iter();
+    }
     let positions = if fifths >= 0 {
         [8, 5, 9, 6, 3, 7, 4]
     } else {
         [4, 7, 3, 6, 2, 5, 1]
     };
-    let shift = match clef {
-        Clef::Treble => 0,
-        Clef::Bass => -2,
-        Clef::Alto => -1,
-    };
+    // Treble positions moved to the same letters on this clef, wrapped to
+    // stay on or just above the staff. Octave clefs use their base clef's.
+    let written = clef.bottom_step() - 7 * clef.octave();
+    let shift = (Clef::Treble.bottom_step() - written).rem_euclid(7);
+    let shift = if shift > 3 { shift - 7 } else { shift };
     positions
         .into_iter()
         .take(fifths.unsigned_abs().min(7) as usize)
-        .map(move |position| position + shift)
+        .map(move |position| {
+            let moved = position + shift;
+            if moved > 9 {
+                moved - 7
+            } else if moved < -1 {
+                moved + 7
+            } else {
+                moved
+            }
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
 }
 
 fn key_signature(page: &mut Page, x: f32, y: f32, clef: Clef, fifths: i8) {
@@ -2953,6 +2983,26 @@ fn measure_trail(score: &Score, parts: &[usize], measure: usize) -> f32 {
     }
 }
 
+/// Clef changes inside a bar, drawn small just before the note they precede
+/// and clear of its accidentals.
+fn draw_mid_bar_clefs(page: &mut Page, score: &Score, region: &StaffRegion) {
+    let Some(measure) = score.parts[region.part].measures.get(region.measure) else {
+        return;
+    };
+    let key = crate::keys::key_at(score, region.measure);
+    for (tick, clef) in crate::clefs::within(score, region.part, region.measure) {
+        let accidental = measure.notes.iter().any(|note| {
+            note.start == tick
+                && note
+                    .pitches
+                    .iter()
+                    .any(|pitch| pitch.alter != key_alter(pitch.step, key))
+        });
+        let right = region.x_at_tick(tick as f32) - if accidental { 20.0 } else { 9.0 };
+        small_clef(page, right, region.y, clef);
+    }
+}
+
 /// A clef change: the standard clef drawn at three-quarter size, anchored on
 /// the line the clef names so the staff positions it implies are unchanged,
 /// and right-aligned so it ends at `right`.
@@ -2961,11 +3011,7 @@ fn small_clef(page: &mut Page, right: f32, y: f32, c: Clef) {
     const SCALE: f32 = 0.75;
     let first = page.items.len();
     clef(page, x, y, c);
-    let anchor = y + match c {
-        Clef::Treble => 30.0,
-        Clef::Bass => 10.0,
-        Clef::Alto => 20.0,
-    };
+    let anchor = y + 40.0 - (c.line() - 1) as f32 * 10.0;
     let scale = |(px, py): (f32, f32)| (x + (px - x) * SCALE, anchor + (py - anchor) * SCALE);
     for item in &mut page.items[first..] {
         match item {
@@ -3136,6 +3182,26 @@ fn percussion_clef(page: &mut Page, x: f32, center: f32) {
 
 // Hand-constructed clefs, sampled cubic curves. No external glyph outlines.
 fn clef(page: &mut Page, x: f32, y: f32, c: Clef) {
+    // Each symbol is drawn on its usual line, then moved to the clef's line.
+    let (symbol, usual_line) = match c.family() {
+        crate::model::ClefFamily::G => (Clef::Treble, 2),
+        crate::model::ClefFamily::F => (Clef::Bass, 4),
+        crate::model::ClefFamily::C => (Clef::Alto, 3),
+    };
+    let dy = (usual_line - c.line()) as f32 * 10.0;
+    clef_symbol(page, x, y + dy, symbol);
+    if c.octave() != 0 {
+        // A small 8 below (sounds lower) or above (sounds higher) the clef.
+        let (above, below) = match symbol {
+            Clef::Treble => (-24.0, 70.0),
+            _ => (-6.0, 42.0),
+        };
+        let at = if c.octave() < 0 { below } else { above };
+        page.text(x - 3.5, y + dy + at, "8".to_owned(), 11.0, INK, true);
+    }
+}
+
+fn clef_symbol(page: &mut Page, x: f32, y: f32, c: Clef) {
     match c {
         Clef::Treble => {
             let mut p = vec![(x - 3.0, y + 54.0)];
@@ -3221,7 +3287,8 @@ fn clef(page: &mut Page, x: f32, y: f32, c: Clef) {
             page.ellipse(x + 15.0, y + 5.0, 1.9, 1.9, Some(INK), None, 0.0);
             page.ellipse(x + 15.0, y + 15.0, 1.9, 1.9, Some(INK), None, 0.0);
         }
-        Clef::Alto => {
+        // The C symbol; clef() only passes the three base symbols.
+        _ => {
             page.line(x - 11.0, y, x - 11.0, y + 40.0, 3.8, INK);
             page.line(x - 5.0, y, x - 5.0, y + 40.0, 1.4, INK);
             for sign in [-1.0, 1.0] {

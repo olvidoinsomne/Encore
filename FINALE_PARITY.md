@@ -41,7 +41,7 @@ Linux verification.
 | Grace notes, slashed/unslashed groups and playback | Partial | Editable before/after groups retain pitches/chords, values, dots, beam choices, size, slash, principal connector and bounded borrowed-time playback across native, linked parts and MusicXML. MuseScore imports before/after groups and pickups. Ordinary-entry conversion/rebar shortcuts, grace-specific lyric/articulation/tuplet/tie structures and inserted global make-time remain open. |
 | Four independent layers, each with two voices | Complete | Eight independent rhythmic lanes now retain source identity across entry/navigation, voice-local annotations, vector engraving, native persistence, linked parts, MusicXML, MIDI and both audio engines. Secondary launch points separate beam groups. This row covers basic polyphony; advanced layer policies and cross-voice/cross-staff notation remain tracked separately. |
 | Per-pitch chord spelling and independent ties | Partial | Active chord tones now have exact tie subsets, enharmonic respelling and editable tie direction, preserved by native/event-region clipboard, linked transposition, MusicXML and performed playback. Arbitrary continuation controls, tie curvature and complete cross-voice ties remain open. |
-| Clefs and clef changes | Partial | Treble, bass and alto clefs can change at any measure on each staff (Notation → Clef change…). A change is drawn smaller before the preceding barline, doubling as the courtesy clef at a system end; systems start in the current clef. Note placement, key signatures, mouse entry, insert/delete remapping, staff removal, linked parts, MusicXML import/export and MuseScore import follow each bar's clef. Other C/F/G clefs, octave clefs, mid-measure changes (imported ones move to the next barline) and MIDI-independent clef display remain open. |
+| Clefs and clef changes | Partial | Treble, bass, alto, tenor, soprano, mezzo-soprano, baritone and treble 8vb/8va and bass 8vb clefs. Clefs can change at the barline or at any beat inside a measure on each staff (Notation → Clef change…). Barline changes are drawn small before the barline (the courtesy clef at a system end); mid-bar changes are drawn small before their note with room reserved. Note placement, key signatures (conventional tenor sharps), mouse entry, structural edits, linked parts, MusicXML import/export (including octave changes) and MuseScore import follow every change. Percussion and tablature clefs remain separate. |
 | Keys and key changes | Partial | Regional key signatures start at any measure and apply to every pitched staff: Notation → Key change…, cancelling naturals inside a system, the new key at each system start, measure-aware accidentals, entry spelling, diatonic transposition and ornaments, written-part transposition, insert/delete remapping, MusicXML/MuseScore/MIDI import and MusicXML/MIDI export. Mid-measure and per-staff (independent) keys, explicit cancellation options, minor-mode naming and custom/nonlinear keys remain open. |
 | Meter and meter changes | Partial | Time signatures (1–32 beats, power-of-two denominators through 128) can change at any measure (Notation → Time signature change…). Bar lengths, playback, tempo maps, repeats, entry, clipboard, MusicXML/MuseScore/MIDI import and MusicXML/MIDI export follow each bar's meter; changes that would strand notes are refused. Courtesy time signatures at system ends, compound-meter rest grouping, pickup measures, additive/composite, independent and display-only meters remain open. |
 | Accidental display policies | Partial | Per-pitch automatic, forced, hidden, courtesy and parenthesized displays are editable, engraved and retained through native/MusicXML and linked transposition. Regional accidental policies and complete cross-layer/cross-bar rules remain open. |
@@ -743,3 +743,30 @@ byte-identical. First Light rewritten with a one-beat pickup plays 16.1 s (one
 beat plus seven bars at 108 BPM) and its pages were inspected. MIDI import
 cannot detect pickups, and existing Encore files with right-aligned pickups
 are converted only when the user turns the pickup on.
+
+### More clefs and clef changes within a bar
+
+`Clef` now covers tenor, soprano, mezzo-soprano, baritone, treble 8vb, treble
+8va and bass 8vb alongside treble, bass and alto. Each clef is described by
+its symbol (G, F or C), the line it sits on and an octave offset, from which
+staff positions, key-signature placement, the drawn symbol (moved to its line,
+with a small 8 for octave clefs) and the MusicXML sign/line/octave-change are
+derived. Tenor-clef sharps use the conventional low pattern.
+
+Clef changes carry a tick, so a change can start mid-bar. The display index
+looks up the clef at each note's position; spacing reserves room before the
+note, where the change is drawn small and clear of its accidentals. Measure
+insertion and deletion keep mid-bar changes inside their bars. MusicXML export
+writes them with backup/attributes/forward at their position, and MusicXML
+and MuseScore imports keep them instead of moving them to the next barline.
+The Clef change dialog takes a beat as well as a measure.
+
+Key signatures remain measure-based, matching Finale, whose key changes are
+attached to measures; a mid-measure key change is not modeled.
+
+Local qualification on macOS: formatting, all-target Clippy and **460 library
+and 160 editor/CLI tests** pass, including every clef's named pitch and
+MusicXML mapping, a mid-bar change moving middle C twelve steps and the
+following note right, and round trips of mid-bar, tenor and bass 8vb clefs.
+Both demos' 36 exported files remain byte-identical; First Light with octave,
+tenor and baritone clefs and a mid-bar change was exported and inspected.

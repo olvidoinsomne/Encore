@@ -293,7 +293,7 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
         let mut lanes: BTreeMap<usize, Vec<Measure>> = BTreeMap::new();
         let mut clef = info.clef;
         let mut current_clef = info.clef;
-        let mut staff_clef_changes = BTreeMap::<usize, Clef>::new();
+        let mut staff_clef_changes = BTreeMap::<(usize, u32), Clef>::new();
         let mut velocities = BTreeMap::new();
         let mut source_start = 0_i64;
         let mut staff_meter =
@@ -491,14 +491,7 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
                             if measure_index == 0 && cursor == 0 {
                                 clef = next;
                             } else if next != current_clef {
-                                // Encore clef changes start at a barline.
-                                let at = if cursor == 0 {
-                                    measure_index
-                                } else {
-                                    warnings.add("A clef change within a measure starts at the next barline; sounding pitches are preserved.");
-                                    measure_index + 1
-                                };
-                                staff_clef_changes.insert(at, next);
+                                staff_clef_changes.insert((measure_index, cursor as u32), next);
                             }
                             current_clef = next;
                         }
@@ -654,10 +647,11 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
             .filter(|other| other.name == info.name)
             .count()
             > 1;
-        for (&measure, &change) in &staff_clef_changes {
+        for (&(measure, tick), &change) in &staff_clef_changes {
             clef_changes.push(crate::clefs::ClefChange {
                 part: parts.len(),
                 measure,
+                tick,
                 clef: change,
             });
         }
@@ -746,6 +740,14 @@ fn parse_clef(name: &str, fallback: Clef, warnings: &mut Warnings) -> Result<Cle
         "G" | "0" => Ok(Clef::Treble),
         "F" | "4" => Ok(Clef::Bass),
         "C3" => Ok(Clef::Alto),
+        "C1" => Ok(Clef::Soprano),
+        "C2" => Ok(Clef::MezzoSoprano),
+        "C4" => Ok(Clef::Tenor),
+        // A C clef on the top line places notes exactly as a baritone F clef.
+        "C5" | "F3" | "F_B" => Ok(Clef::Baritone),
+        "G8vb" | "G_8vb" | "G8vbo" | "G8vbp" => Ok(Clef::Treble8vb),
+        "G8va" | "G_8va" => Ok(Clef::Treble8va),
+        "F8vb" | "F_8vb" => Ok(Clef::Bass8vb),
         "PERC" | "PERC2" => Ok(Clef::Treble),
         "TAB" | "TAB4" => Err("MuseScore tablature clefs are not supported yet.".into()),
         _ => {

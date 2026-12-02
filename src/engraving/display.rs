@@ -7,19 +7,22 @@ struct Sound {
     head: Notehead,
 }
 struct Staff {
-    /// The clef in force in each measure.
-    clefs: Vec<Clef>,
+    /// Each measure's downbeat clef and any changes inside it.
+    clefs: Vec<crate::clefs::MeasureClefs>,
     percussion: bool,
     lines: u8,
     sounds: [Option<Sound>; 128],
 }
 impl Staff {
-    fn clef(&self, measure: usize) -> Clef {
-        self.clefs
-            .get(measure)
-            .or(self.clefs.last())
-            .copied()
-            .unwrap_or(Clef::Treble)
+    fn clef(&self, measure: usize, tick: u32) -> Clef {
+        let Some((start, inside)) = self.clefs.get(measure).or(self.clefs.last()) else {
+            return Clef::Treble;
+        };
+        inside
+            .iter()
+            .rev()
+            .find(|(at, _)| *at <= tick)
+            .map_or(*start, |(_, clef)| *clef)
     }
 }
 pub(super) struct Index {
@@ -47,7 +50,12 @@ impl Index {
                 .map(|(index, part)| {
                     let mut staff = Staff {
                         clefs: (0..part.measures.len())
-                            .map(|measure| crate::clefs::clef_at(score, index, measure))
+                            .map(|measure| {
+                                (
+                                    crate::clefs::clef_at(score, index, measure),
+                                    crate::clefs::within(score, index, measure),
+                                )
+                            })
                             .collect(),
                         percussion: part.percussion.is_some(),
                         lines: part.percussion.as_ref().map_or(5, |p| p.lines),
@@ -190,7 +198,8 @@ impl Index {
         if staff.percussion {
             staff.sounds[pitch.midi() as usize].map_or(0, |s| s.position)
         } else {
-            self.pitched.written_pitch(at, pitch).staff_step() - bottom_step(staff.clef(at.measure))
+            self.pitched.written_pitch(at, pitch).staff_step()
+                - bottom_step(staff.clef(at.measure, at.tick))
         }
     }
     pub(super) fn y(&self, at: Anchor, pitch: Pitch, frame: f32) -> f32 {
@@ -200,7 +209,7 @@ impl Index {
         {
             return pitch_y(
                 &self.pitched.written_pitch(at, pitch),
-                staff.clef(at.measure),
+                staff.clef(at.measure, at.tick),
                 frame,
             );
         }

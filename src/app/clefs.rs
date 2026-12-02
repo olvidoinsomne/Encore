@@ -8,17 +8,23 @@ pub(super) struct Editor {
     part: usize,
     /// One-based measure number shown to the user.
     measure: usize,
+    /// One-based beat within the measure; 1 changes at the barline.
+    beat: f32,
     clef: Option<Clef>,
 }
 
-const CLEFS: [Clef; 3] = [Clef::Treble, Clef::Bass, Clef::Alto];
+const CLEFS: [Clef; 10] = Clef::ALL;
 
 fn clef_name(clef: Clef) -> &'static str {
-    match clef {
-        Clef::Treble => "Treble",
-        Clef::Bass => "Bass",
-        Clef::Alto => "Alto",
-    }
+    clef.name()
+}
+
+/// A one-based beat in `measure` as a tick, on a quarter-beat grid.
+fn beat_tick(score: &encore::model::Score, measure: usize, beat: f32) -> u32 {
+    let beat_ticks = score.beat_ticks_at(measure).max(1);
+    let grid = (beat_ticks / 4).max(1);
+    let tick = ((beat.max(1.0) - 1.0) * beat_ticks as f32 / grid as f32).round() as u32 * grid;
+    tick.min(score.measure_ticks_at(measure).saturating_sub(1))
 }
 
 impl EncoreApp {
@@ -31,6 +37,10 @@ impl EncoreApp {
             .map_or((self.active_part, self.cursor_measure), |s| {
                 (s.part, s.measure)
             });
+        // Start at the selected note, or at the entry cursor.
+        let tick = self
+            .selected_entry()
+            .map_or(self.cursor_tick, |note| note.start);
         if self
             .score
             .parts
@@ -44,7 +54,13 @@ impl EncoreApp {
             open: true,
             part,
             measure: measure + 1,
-            clef: Some(encore::clefs::clef_at(&self.score, part, measure)),
+            beat: 1.0 + tick as f32 / self.score.beat_ticks_at(measure) as f32,
+            clef: Some(encore::clefs::clef_at_tick(
+                &self.score,
+                part,
+                measure,
+                tick,
+            )),
         };
     }
 
@@ -78,6 +94,16 @@ impl EncoreApp {
                         ui.label("Starts at measure");
                         ui.add(egui::DragValue::new(&mut editor.measure).range(1..=count));
                         ui.end_row();
+                        let bar = editor.measure.clamp(1, count) - 1;
+                        let beats = self.score.measure_ticks_at(bar) as f32
+                            / self.score.beat_ticks_at(bar) as f32;
+                        ui.label("Beat");
+                        ui.add(
+                            egui::DragValue::new(&mut editor.beat)
+                                .range(1.0..=beats + 0.75)
+                                .speed(0.25),
+                        );
+                        ui.end_row();
                         ui.label("Clef");
                         let current = editor.clef.unwrap_or(Clef::Treble);
                         egui::ComboBox::from_id_salt("clef-change-clef")
@@ -90,18 +116,21 @@ impl EncoreApp {
                         ui.end_row();
                     });
                 let measure = editor.measure.clamp(1, count) - 1;
-                let starts_here = measure > 0
+                let tick = beat_tick(&self.score, measure, editor.beat);
+                let starts_here = (measure > 0 || tick > 0)
                     && self
                         .score
                         .notation
                         .clefs
                         .iter()
-                        .any(|change| change.part == part && change.measure == measure);
+                        .any(|change| {
+                            change.part == part && change.measure == measure && change.tick == tick
+                        });
                 ui.label(
                     egui::RichText::new(format!(
                         "Measure {} uses the {} clef. Notes keep their pitches; the new clef lasts until this staff's next clef change.",
                         measure + 1,
-                        clef_name(encore::clefs::clef_at(&self.score, part, measure)).to_lowercase()
+                        clef_name(encore::clefs::clef_at_tick(&self.score, part, measure, tick)).to_lowercase()
                     ))
                     .size(12.0),
                 );
@@ -118,8 +147,9 @@ impl EncoreApp {
                 });
             });
         let measure = self.clefs_editor.measure.clamp(1, count) - 1;
+        let tick = beat_tick(&self.score, measure, self.clefs_editor.beat);
         if apply && let Some(clef) = self.clefs_editor.clef {
-            match encore::clefs::set(&mut self.score, part, measure, clef) {
+            match encore::clefs::set_at(&mut self.score, part, measure, tick, clef) {
                 Ok(()) => {
                     self.status = format!(
                         "{} clef on {staff_name} from measure {}.",
@@ -130,8 +160,13 @@ impl EncoreApp {
                 Err(error) => self.status = error,
             }
         }
-        if remove && encore::clefs::clear(&mut self.score, part, measure) {
-            self.clefs_editor.clef = Some(encore::clefs::clef_at(&self.score, part, measure));
+        if remove && encore::clefs::clear_at(&mut self.score, part, measure, tick) {
+            self.clefs_editor.clef = Some(encore::clefs::clef_at_tick(
+                &self.score,
+                part,
+                measure,
+                tick,
+            ));
             self.status = format!("Removed the clef change at measure {}.", measure + 1);
         }
         if !open {

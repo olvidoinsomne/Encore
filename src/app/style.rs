@@ -58,15 +58,10 @@ impl EncoreApp {
                     } else if notes.iter().any(|other| other.lane() != note.lane()) {
                         note.layer.is_multiple_of(2)
                     } else {
-                        let center = match encore::clefs::clef_at(
-                            &self.score,
-                            selection.part,
-                            selection.measure,
-                        ) {
-                            Clef::Treble => 34,
-                            Clef::Bass => 22,
-                            Clef::Alto => 28,
-                        };
+                        let center =
+                            encore::clefs::clef_at(&self.score, selection.part, selection.measure)
+                                .bottom_step()
+                                + 4;
                         let span = self.score.notation.tremolos.iter().find(|mark| {
                             mark.end.is_some()
                                 && (mark.anchor == anchor || mark.end == Some(anchor))

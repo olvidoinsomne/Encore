@@ -217,7 +217,7 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
         let mut lanes: BTreeMap<(u32, String), Vec<Measure>> = BTreeMap::new();
         let mut clefs = BTreeMap::new();
         let mut opening_clefs = BTreeMap::new();
-        let mut staff_clef_changes = BTreeMap::<u32, BTreeMap<usize, Clef>>::new();
+        let mut staff_clef_changes = BTreeMap::<u32, BTreeMap<(usize, u32), Clef>>::new();
         let mut percussion = super::percussion::Xml::new(info.drums.clone());
         percussion.native(source)?;
         let percussion_staves: std::collections::BTreeSet<u32> = source
@@ -414,13 +414,22 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
                                 .unwrap_or("1")
                                 .parse::<u32>()
                                 .map_err(|_| "Invalid clef staff number.")?;
-                            let parsed = match (
-                                value(clef, "sign").unwrap_or("G"),
-                                value(clef, "line").unwrap_or("2"),
-                            ) {
-                                ("G", "2") => Clef::Treble,
-                                ("F", "4") => Clef::Bass,
-                                ("C", "3") => Clef::Alto,
+                            let sign = value(clef, "sign").unwrap_or("G");
+                            let default_line = match sign {
+                                "F" => "4",
+                                "C" => "3",
+                                _ => "2",
+                            };
+                            let line = value(clef, "line")
+                                .unwrap_or(default_line)
+                                .trim()
+                                .parse::<i32>()
+                                .unwrap_or(0);
+                            let octave =
+                                i32::from(number::<i8>(clef, "clef-octave-change")?.unwrap_or(0));
+                            let standard = Clef::from_musicxml(sign, line, octave);
+                            let parsed = match (sign, standard) {
+                                (_, Some(standard)) => standard,
                                 ("percussion", _) => {
                                     if !percussion.staves.contains_key(&staff) {
                                         percussion.declare(staff, 5)?;
@@ -446,23 +455,12 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
                                 .unwrap_or(info.instrument.default_clef())
                                 != parsed
                             {
-                                // Encore clef changes start at a barline. A change
-                                // within a bar takes effect from the next one.
-                                let at = if cursor == 0 {
-                                    measure_index
-                                } else {
-                                    warnings.add("A clef change within a measure starts at the next barline; sounding pitches are preserved.");
-                                    measure_index + 1
-                                };
                                 staff_clef_changes
                                     .entry(staff)
                                     .or_default()
-                                    .insert(at, parsed);
+                                    .insert((measure_index, cursor), parsed);
                             }
                             clefs.insert(staff, parsed);
-                            if number::<i8>(clef, "clef-octave-change")?.unwrap_or(0) != 0 {
-                                warnings.add("Octave-clef glyphs use the nearest standard clef; MusicXML sounding pitches are preserved.");
-                            }
                         }
                     }
                     "backup" | "forward" => {
@@ -958,10 +956,11 @@ pub(super) fn parse(document: &Document<'_>) -> Result<ImportResult, String> {
             if layer_count.count_ones() > 1 {
                 warnings.add("Independent MusicXML voices are preserved in up to eight rhythmic lanes (two voices per layer) on their source staff.");
             }
-            for (&measure, &clef) in staff_clef_changes.get(&staff).into_iter().flatten() {
+            for (&(measure, tick), &clef) in staff_clef_changes.get(&staff).into_iter().flatten() {
                 clef_changes.push(crate::clefs::ClefChange {
                     part: parts.len(),
                     measure,
+                    tick,
                     clef,
                 });
             }
