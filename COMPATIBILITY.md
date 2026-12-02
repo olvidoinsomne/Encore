@@ -1,6 +1,6 @@
 # Platforms and score compatibility
 
-Encore 0.13 targets Linux, macOS and Windows. Linux builds and packaging are
+Encore 0.14 targets Linux, macOS and Windows. Linux builds and packaging are
 verified on the development machine. macOS is verified on Apple silicon
 (macOS 27): the full test suite, the packaged app, sampled audio, native file
 dialogs and the macOS keyboard shortcuts. Native Windows validation is still

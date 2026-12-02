@@ -787,3 +787,13 @@ Local qualification on macOS: formatting, all-target Clippy and **462 library
 and 160 editor/CLI tests** pass. Both demos' audio, MIDI, MusicXML and project
 files and all of First Light remain byte-identical; Carol's PDF and SVG pages
 change only for the wider lead-ins.
+
+### Encore 0.14 release
+
+Encore 0.14 gathers the work recorded above since 0.13: native macOS
+qualification and app-bundle polish, regional key signatures, clef changes at
+barlines and within bars with tenor, soprano, mezzo-soprano, baritone and
+octave clefs, time signature changes with per-bar timing throughout, courtesy
+key and time signatures, pickup measures, cleared opening accidentals and
+compound-meter rest grouping. Scores and exports without these features are
+unchanged from 0.13.
