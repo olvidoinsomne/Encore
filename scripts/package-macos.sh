@@ -47,10 +47,35 @@ cat > "$encore_bundle/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint "$encore_bundle/Contents/Info.plist"
-# Seal the whole bundle with an ad-hoc signature. The linker signs only the
-# executable on Apple silicon, which leaves the bundle's resources unsealed and
-# fails verification. This is not Developer ID signing or notarization.
-codesign --force --sign - --timestamp=none "$encore_bundle"
+encore_zip="$encore_output/$encore_name.zip"
+if [ -n "${ENCORE_SIGN_IDENTITY:-}" ]; then
+    # Developer ID signing with the hardened runtime and a secure timestamp, as
+    # notarization requires. The executable is signed first, then the bundle
+    # that seals it and the resources.
+    codesign --force --options runtime --timestamp \
+        --sign "$ENCORE_SIGN_IDENTITY" "$encore_bundle/Contents/MacOS/Encore"
+    codesign --force --options runtime --timestamp \
+        --sign "$ENCORE_SIGN_IDENTITY" "$encore_bundle"
+else
+    # Seal the whole bundle with an ad-hoc signature. The linker signs only the
+    # executable on Apple silicon, which leaves the bundle's resources unsealed
+    # and fails verification. This is not Developer ID signing or notarization.
+    codesign --force --sign - --timestamp=none "$encore_bundle"
+fi
 codesign --verify --strict --verbose=1 "$encore_bundle"
-ditto -c -k --sequesterRsrc --keepParent "$encore_bundle" "$encore_output/$encore_name.zip"
-echo "$encore_output/$encore_name.zip"
+ditto -c -k --sequesterRsrc --keepParent "$encore_bundle" "$encore_zip"
+if [ -n "${ENCORE_NOTARY_PROFILE:-}" ]; then
+    if [ -z "${ENCORE_SIGN_IDENTITY:-}" ]; then
+        echo "Notarization needs ENCORE_SIGN_IDENTITY set to a Developer ID Application identity." >&2
+        exit 1
+    fi
+    # Submit to Apple's notary service, wait for the verdict, attach the ticket
+    # to the app so it opens offline, and zip the stapled app.
+    xcrun notarytool submit "$encore_zip" --keychain-profile "$ENCORE_NOTARY_PROFILE" --wait
+    xcrun stapler staple "$encore_bundle"
+    xcrun stapler validate "$encore_bundle"
+    rm -f "$encore_zip"
+    ditto -c -k --sequesterRsrc --keepParent "$encore_bundle" "$encore_zip"
+    spctl --assess --type execute --verbose=2 "$encore_bundle"
+fi
+echo "$encore_zip"

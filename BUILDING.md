@@ -72,7 +72,39 @@ signature so `codesign --verify` passes, but the app is not Developer ID signed
 or notarized: Gatekeeper rejects it when downloaded, and public distribution
 still needs Developer ID signing and notarization. The bundle icon comes from
 `assets/macos/Encore.icns`; regenerate it from `assets/encore.svg` with
-`sh scripts/make-macos-icon.sh`. File associations and Finder's document-open event handling are
+`sh scripts/make-macos-icon.sh`.
+
+### Developer ID signing and notarization
+
+To distribute the app outside the App Store, sign it with a **Developer ID
+Application** certificate and notarize it. Apple Development and Apple
+Distribution certificates do not work for this. Only the Apple Developer
+account holder can create a Developer ID certificate (Xcode → Settings →
+Accounts → Manage Certificates → + → Developer ID Application).
+
+Store notarization credentials once in the login keychain, using an Apple ID
+app-specific password (appleid.apple.com) or an App Store Connect API key:
+
+```sh
+xcrun notarytool store-credentials encore-notary \
+  --apple-id "you@example.com" --team-id TEAMID
+```
+
+Then package with both settings:
+
+```sh
+ENCORE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+ENCORE_NOTARY_PROFILE=encore-notary \
+sh scripts/package-macos.sh
+```
+
+The script signs the executable and bundle with the hardened runtime and a
+secure timestamp, submits the ZIP to Apple's notary service and waits,
+staples the ticket to the app, re-creates the ZIP and checks it with
+Gatekeeper (`spctl`). Setting only `ENCORE_SIGN_IDENTITY` signs without
+notarizing. With neither set, the bundle is ad-hoc signed as before, so CI
+is unchanged. Encore needs no hardened-runtime entitlements: a test build
+signed this way plays audio, opens the editor and shows the native Open panel. File associations and Finder's document-open event handling are
 also separate integration work; use Encore's File → Open dialog for now. The
 bundle declares macOS 11 or later. That declaration does not replace testing on
 the supported OS versions.
