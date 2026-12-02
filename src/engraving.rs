@@ -1639,7 +1639,7 @@ fn draw_measure(
     if measure.notes.is_empty() {
         if region.measure == 0 && score.notation.pickup.is_some() {
             // An empty pickup shows rests for its own length, not a bar rest.
-            gap_rests(page, region, 0, score.measure_ticks_at(0));
+            gap_rests(page, score, region, 0, score.measure_ticks_at(0));
             return;
         }
         whole_rest(
@@ -1774,7 +1774,13 @@ fn draw_measure_layer(
         }
         if note.start > previous_end && (voice == 0 || seen && previous_launch == note.voice_launch)
         {
-            gap_rests(page, &rest_region, previous_end, note.start.min(ticks));
+            gap_rests(
+                page,
+                score,
+                &rest_region,
+                previous_end,
+                note.start.min(ticks),
+            );
         }
         let x = region.x_at_anchor(&anchor);
         let selection = Selection {
@@ -2050,7 +2056,7 @@ fn draw_measure_layer(
         seen = true;
     }
     if voice == 0 && previous_end < ticks {
-        gap_rests(page, &rest_region, previous_end, ticks);
+        gap_rests(page, score, &rest_region, previous_end, ticks);
     }
     // Beam within beats. A rest or duration boundary always breaks a group.
     let (numerator, denominator) = score.meter_at(region.measure);
@@ -2462,14 +2468,47 @@ fn key_alter(step: Step, fifths: i8) -> i8 {
     }
 }
 
-fn gap_rests(page: &mut Page, r: &StaffRegion, mut from: u32, to: u32) {
+/// The dotted beat of a compound meter (6/8, 9/8, 12/8, 6/16 …), in ticks.
+fn compound_beat(score: &Score, measure: usize) -> Option<u32> {
+    let (numerator, denominator) = score.meter_at(measure);
+    (denominator >= 8 && numerator >= 6 && numerator.is_multiple_of(3))
+        .then(|| 3 * PPQ * 4 / u32::from(denominator))
+}
+
+/// Rests filling a gap. In compound meters the gap is split at the dotted
+/// beats, and each complete beat is one dotted rest.
+fn gap_rests(page: &mut Page, score: &Score, r: &StaffRegion, mut from: u32, to: u32) {
+    let Some(beat) = compound_beat(score, r.measure)
+        .filter(|_| r.measure > 0 || score.notation.pickup.is_none())
+    else {
+        plain_gap_rests(page, r, 0, from, to);
+        return;
+    };
+    let dotted = Duration::ALL
+        .iter()
+        .copied()
+        .find(|duration| duration.ticks() * 3 / 2 == beat);
+    while from < to {
+        let beat_end = (from / beat + 1) * beat;
+        let end = to.min(beat_end);
+        match dotted {
+            Some(duration) if from.is_multiple_of(beat) && end - from == beat => {
+                let x = r.x_at_tick(from as f32);
+                rest(page, x, rest_y(r, duration), duration, true);
+            }
+            _ => plain_gap_rests(page, r, beat_end - beat, from, end),
+        }
+        from = end;
+    }
+}
+
+/// Rests filling a gap, each aligned to its own length counted from `origin`.
+fn plain_gap_rests(page: &mut Page, r: &StaffRegion, origin: u32, mut from: u32, to: u32) {
     while from < to {
         let remaining = to - from;
-        let Some(duration) = Duration::ALL
-            .iter()
-            .copied()
-            .find(|d| d.ticks() <= remaining && (from == 0 || from.is_multiple_of(d.ticks())))
-        else {
+        let Some(duration) = Duration::ALL.iter().copied().find(|d| {
+            d.ticks() <= remaining && (from == origin || (from - origin).is_multiple_of(d.ticks()))
+        }) else {
             // An unfinished tuplet can leave a fractional ordinary-rest gap.
             // Do not draw a conventional rest with an incorrect duration.
             break;
@@ -3117,7 +3156,57 @@ fn measure_lead(score: &Score, parts: &[usize], measure: usize) -> f32 {
     } else {
         0.0
     };
-    13.0 + key_change_extent(score, parts, measure) + meter
+    // An accidental on the opening note extends left of it, into the lead.
+    let accidentals = if meter > 0.0 {
+        0.0
+    } else {
+        match opening_accidentals(score, parts, measure) {
+            0 => 0.0,
+            1 => 6.0,
+            _ => 13.0,
+        }
+    };
+    13.0 + key_change_extent(score, parts, measure) + meter + accidentals
+}
+
+/// The most accidentals shown before any one note on the measure's downbeat,
+/// across the given staves. Two or more need a second column.
+fn opening_accidentals(score: &Score, parts: &[usize], measure: usize) -> usize {
+    let key = crate::keys::key_at(score, measure);
+    parts
+        .iter()
+        .filter(|&&part| score.parts[part].percussion.is_none())
+        .flat_map(|&part| {
+            score.parts[part]
+                .measures
+                .get(measure)
+                .into_iter()
+                .flat_map(|bar| &bar.notes)
+                .filter(|note| note.start == 0)
+                .map(move |note| (part, note))
+        })
+        .map(|(part, note)| {
+            let explicit = score
+                .notation
+                .entries
+                .iter()
+                .find(|style| {
+                    style.anchor.part == part
+                        && style.anchor.measure == measure
+                        && style.anchor.tick == 0
+                        && style.anchor.layer == note.layer
+                        && style.anchor.voice == note.voice
+                })
+                .map_or(0, |style| style.accidentals.len());
+            let implied = note
+                .pitches
+                .iter()
+                .filter(|pitch| pitch.alter != key_alter(pitch.step, key))
+                .count();
+            explicit.max(implied)
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 /// Width of a key change drawn after a barline inside a system, with its gap.

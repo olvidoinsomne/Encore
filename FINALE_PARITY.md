@@ -770,3 +770,20 @@ MusicXML mapping, a mid-bar change moving middle C twelve steps and the
 following note right, and round trips of mid-bar, tenor and bass 8vb clefs.
 Both demos' 36 exported files remain byte-identical; First Light with octave,
 tenor and baritone clefs and a mid-bar change was exported and inspected.
+
+### Opening accidentals and compound-meter rests
+
+A measure's lead-in after its barline was a fixed width, so an accidental on
+its first note could touch the barline. The lead-in now widens when any
+displayed staff's downbeat note shows an accidental (one column or two), sized
+so the accidental clears the barline without reflowing systems: Carol of the
+Bells keeps its page count, and only its engraved pages change.
+
+In compound meters (6/8, 9/8, 12/8, 6/16 …) gap rests are split at the dotted
+beats, with one dotted rest for each complete beat and ordinary rests aligned
+from the beat's start for partial beats.
+
+Local qualification on macOS: formatting, all-target Clippy and **462 library
+and 160 editor/CLI tests** pass. Both demos' audio, MIDI, MusicXML and project
+files and all of First Light remain byte-identical; Carol's PDF and SVG pages
+change only for the wider lead-ins.

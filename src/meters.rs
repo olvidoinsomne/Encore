@@ -508,4 +508,57 @@ mod tests {
             "eight bars become a pickup and bars 1-7"
         );
     }
+
+    #[test]
+    fn an_opening_accidental_gets_room_after_the_barline() {
+        use crate::engraving::{EngravingOptions, engrave};
+        let lead = |score: &Score| {
+            let pages = engrave(score, &EngravingOptions::default());
+            let region = pages[0]
+                .staves
+                .iter()
+                .find(|r| r.part == 0 && r.measure == 1)
+                .unwrap()
+                .clone();
+            region.content_x - region.x
+        };
+        let mut plain = score();
+        plain.parts[0].measures[1]
+            .notes
+            .push(note(0, Duration::Quarter));
+        let mut sharp = plain.clone();
+        sharp.parts[0].measures[1].notes[0].pitches[0] = Pitch::from_midi(61);
+        assert!(
+            lead(&sharp) >= lead(&plain) + 5.0,
+            "{} {}",
+            lead(&sharp),
+            lead(&plain)
+        );
+    }
+
+    #[test]
+    fn compound_meter_gaps_rest_by_dotted_beats() {
+        use crate::engraving::{EngravingOptions, engrave};
+        let mut score = score();
+        set(&mut score, 0, 6, 8).unwrap();
+        // An eighth on the downbeat leaves a quarter to finish beat 1 and a
+        // whole dotted-quarter beat 2.
+        score.parts[0].measures[0]
+            .notes
+            .push(note(0, Duration::Eighth));
+        let svg =
+            |score: &Score| crate::engraving::svg(&engrave(score, &EngravingOptions::default())[0]);
+        let compound = svg(&score);
+        set(&mut score, 0, 3, 4).unwrap();
+        let simple = svg(&score);
+        assert_ne!(compound, simple);
+        // One rest is dotted only in compound time.
+        let dots = |svg: &str| svg.matches("<ellipse").count();
+        assert!(
+            dots(&compound) > dots(&simple),
+            "{} {}",
+            dots(&compound),
+            dots(&simple)
+        );
+    }
 }
